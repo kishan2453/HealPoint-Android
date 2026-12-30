@@ -3,6 +3,7 @@ import {
   authenticate,
   authorizeRoles,
   enforceHospitalScope,
+  requireHospitalPermission,
 } from "../middlewares/authMiddlewares.js";
 import {
   createEmergencyRequest,
@@ -33,10 +34,10 @@ router.post("/contacts", authenticate, saveEmergencyContact);
 router.delete("/contacts/:contactId", authenticate, deleteEmergencyContact);
 
 // Hospital Admin Emergency Operations (Hospital scoped)
-router.get("/hospital", authenticate, enforceHospitalScope, getHospitalEmergencies);
-router.patch("/:id/status", authenticate, updateEmergencyStatus);
-router.post("/:id/status", authenticate, updateEmergencyStatus);
-router.post("/:id/ambulance", authenticate, enforceHospitalScope, dispatchAmbulance);
+router.get("/hospital", authenticate, enforceHospitalScope, requireHospitalPermission("appointments", "dashboard"), getHospitalEmergencies);
+router.patch("/:id/status", authenticate, enforceHospitalScope, requireHospitalPermission("appointments", "dashboard"), updateEmergencyStatus);
+router.post("/:id/status", authenticate, enforceHospitalScope, requireHospitalPermission("appointments", "dashboard"), updateEmergencyStatus);
+router.post("/:id/ambulance", authenticate, enforceHospitalScope, requireHospitalPermission("appointments", "dashboard"), dispatchAmbulance);
 
 // Super Admin Emergency Platform Overview
 router.get(

@@ -26,7 +26,7 @@ export default function AdvancedSupport() {
   const fetchSupportData = async () => {
     try {
       setLoading(true);
-      const res = await api.get("/advanced-support/dashboard");
+      const res = await api.get("/api/v1/advanced-support/dashboard");
       if (res.data?.success) {
         setStats(res.data.stats || null);
         setTickets(res.data.recentTickets || []);
@@ -48,24 +48,24 @@ export default function AdvancedSupport() {
 
     try {
       if (modalMode === "assign") {
-        await api.patch(`/advanced-support/${selectedTicket._id}/assign`, {
+        await api.patch(`/api/v1/advanced-support/${selectedTicket._id}/assign`, {
           team: selectedTeam,
           assignedToName: actionInput || "Support Desk",
         });
         toast.success("Ticket assigned to team");
       } else if (modalMode === "escalate") {
-        await api.patch(`/advanced-support/${selectedTicket._id}/escalate`, {
+        await api.patch(`/api/v1/advanced-support/${selectedTicket._id}/escalate`, {
           reason: actionInput,
           targetTeam: "ESCALATIONS_TEAM",
         });
         toast.success("Ticket escalated to Senior Operations");
       } else if (modalMode === "note") {
-        await api.post(`/advanced-support/${selectedTicket._id}/internal-notes`, {
+        await api.post(`/api/v1/advanced-support/${selectedTicket._id}/internal-notes`, {
           noteText: actionInput,
         });
         toast.success("Internal note added");
       } else if (modalMode === "reopen") {
-        await api.patch(`/advanced-support/${selectedTicket._id}/reopen`, {
+        await api.patch(`/api/v1/advanced-support/${selectedTicket._id}/reopen`, {
           reason: actionInput,
         });
         toast.success("Ticket reopened");

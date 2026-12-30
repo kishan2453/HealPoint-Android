@@ -18,37 +18,37 @@ import {
   getDoctorRosterSchedule,
   getStaffRosterDashboardStats,
 } from "../controllers/staffRosterController.js";
-import { authenticate } from "../middlewares/authMiddlewares.js";
+import { authenticate, enforceHospitalScope } from "../middlewares/authMiddlewares.js";
 
 const router = express.Router();
 
 // Dashboard Stats
-router.get("/dashboard-stats", authenticate, getStaffRosterDashboardStats);
+router.get("/dashboard-stats", authenticate, enforceHospitalScope, getStaffRosterDashboardStats);
 
 // Staff Directory
-router.get("/staff", authenticate, getStaffList);
-router.post("/staff", authenticate, createStaff);
-router.put("/staff/:id", authenticate, updateStaff);
-router.delete("/staff/:id", authenticate, deleteStaff);
+router.get("/staff", authenticate, enforceHospitalScope, getStaffList);
+router.post("/staff", authenticate, enforceHospitalScope, createStaff);
+router.put("/staff/:id", authenticate, enforceHospitalScope, updateStaff);
+router.delete("/staff/:id", authenticate, enforceHospitalScope, deleteStaff);
 
 // Shifts
-router.get("/shifts", authenticate, getShifts);
-router.post("/shifts", authenticate, createShift);
-router.put("/shifts/:id", authenticate, updateShift);
-router.delete("/shifts/:id", authenticate, deleteShift);
+router.get("/shifts", authenticate, enforceHospitalScope, getShifts);
+router.post("/shifts", authenticate, enforceHospitalScope, createShift);
+router.put("/shifts/:id", authenticate, enforceHospitalScope, updateShift);
+router.delete("/shifts/:id", authenticate, enforceHospitalScope, deleteShift);
 
 // Duty Roster
-router.get("/roster", authenticate, getRoster);
-router.post("/roster", authenticate, assignRosterShift);
-router.put("/roster/:id/status", authenticate, updateRosterStatus);
-router.delete("/roster/:id", authenticate, deleteRoster);
+router.get("/roster", authenticate, enforceHospitalScope, getRoster);
+router.post("/roster", authenticate, enforceHospitalScope, assignRosterShift);
+router.put("/roster/:id/status", authenticate, enforceHospitalScope, updateRosterStatus);
+router.delete("/roster/:id", authenticate, enforceHospitalScope, deleteRoster);
 
 // Leaves
-router.get("/leaves", authenticate, getLeaveRequests);
-router.post("/leaves", authenticate, requestLeave);
-router.patch("/leaves/:id/review", authenticate, reviewLeaveRequest);
+router.get("/leaves", authenticate, enforceHospitalScope, getLeaveRequests);
+router.post("/leaves", authenticate, enforceHospitalScope, requestLeave);
+router.patch("/leaves/:id/review", authenticate, enforceHospitalScope, reviewLeaveRequest);
 
 // Doctor specific roster view
-router.get("/doctor/:id", authenticate, getDoctorRosterSchedule);
+router.get("/doctor/:id", authenticate, enforceHospitalScope, getDoctorRosterSchedule);
 
 export default router;

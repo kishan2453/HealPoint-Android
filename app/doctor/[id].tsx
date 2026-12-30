@@ -41,6 +41,7 @@ import {
 import {
   doctorHospital,
   doctorHospitalName,
+  doctorHospitalPhone,
   doctorLocationText,
   doctorSpecialty,
   isDoctorAvailable,
@@ -165,6 +166,7 @@ export default function DoctorDetailScreen() {
   const specialty = doctorSpecialty(doctor);
   const hospital = doctorHospitalName(doctor);
   const hospitalObj = doctorHospital(doctor);
+  const hospitalPhone = doctorHospitalPhone(doctor);
   const targetHospitalId = hospitalObj?._id
     ? String(hospitalObj._id)
     : typeof doctor.hospitalId === "string"
@@ -840,6 +842,31 @@ export default function DoctorDetailScreen() {
                     <Text style={styles.infoValue}>{location}</Text>
                   </View>
                 </View>
+              ) : null}
+              {hospitalPhone ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Call ${hospital} helpline ${hospitalPhone}`}
+                  onPress={() =>
+                    Linking.openURL(`tel:${hospitalPhone.replace(/[^+\d]/g, "")}`)
+                  }
+                  style={styles.infoRow}
+                >
+                  <View style={styles.infoIcon}>
+                    <Ionicons
+                      name="call"
+                      size={18}
+                      color={Palette.primary}
+                    />
+                  </View>
+                  <View style={styles.infoText}>
+                    <Text style={styles.infoLabel}>Hospital Helpline</Text>
+                    <Text style={[styles.infoValue, { color: Palette.primaryDark }]}>
+                      {hospitalPhone}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={Palette.primary} />
+                </Pressable>
               ) : null}
               {doctor.clinicInfo?.address ? (
                 <View style={styles.infoRow}>

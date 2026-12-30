@@ -6,6 +6,7 @@ import leaveModel from "../models/leaveModel.js";
 import hospitalModel from "../models/hospitalModel.js";
 import doctorModel from "../models/doctorModel.js";
 import { resolveHospitalId } from "./hospitalAdminController.js";
+import { isHospitalAdminUser, isSuperAdminUser } from "../middlewares/authMiddlewares.js";
 
 const isValidId = (id) => typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id);
 
@@ -15,10 +16,7 @@ const isValidId = (id) => typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id)
 
 export const getStaffList = async (req, res) => {
   try {
-    let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
-      hospitalId = await resolveHospitalId(req);
-    }
+    let hospitalId = isSuperAdminUser(req.user) ? req.query.hospitalId : (req.hospitalId || (await resolveHospitalId(req)));
 
     const query = {};
     if (hospitalId && isValidId(hospitalId)) query.hospitalId = hospitalId;
@@ -64,10 +62,7 @@ export const getStaffList = async (req, res) => {
 
 export const createStaff = async (req, res) => {
   try {
-    let hospitalId = req.body.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
-      hospitalId = await resolveHospitalId(req);
-    }
+    let hospitalId = isSuperAdminUser(req.user) ? req.body.hospitalId : (req.hospitalId || (await resolveHospitalId(req)));
     if (!hospitalId || !isValidId(hospitalId)) {
       return res.status(400).json({ success: false, message: "Valid Hospital ID is required" });
     }
@@ -157,7 +152,7 @@ export const deleteStaff = async (req, res) => {
 export const getShifts = async (req, res) => {
   try {
     let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
     const query = { isActive: true };
@@ -173,7 +168,7 @@ export const getShifts = async (req, res) => {
 export const createShift = async (req, res) => {
   try {
     let hospitalId = req.body.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
     if (!hospitalId || !isValidId(hospitalId)) {
@@ -242,7 +237,7 @@ export const deleteShift = async (req, res) => {
 export const getRoster = async (req, res) => {
   try {
     let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
     const query = {};
@@ -271,7 +266,7 @@ export const getRoster = async (req, res) => {
 export const assignRosterShift = async (req, res) => {
   try {
     let hospitalId = req.body.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
     if (!hospitalId || !isValidId(hospitalId)) {
@@ -383,7 +378,7 @@ export const deleteRoster = async (req, res) => {
 export const getLeaveRequests = async (req, res) => {
   try {
     let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
     const query = {};
@@ -552,7 +547,7 @@ export const getDoctorRosterSchedule = async (req, res) => {
 export const getStaffRosterDashboardStats = async (req, res) => {
   try {
     let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
     const query = {};

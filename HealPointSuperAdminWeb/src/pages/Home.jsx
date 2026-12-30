@@ -70,7 +70,11 @@ const Home = () => {
   const { stats, analytics } = useSelector((state) => state.user);
   const { notifications } = useSelector((state) => state.notifications);
 
-  const loadDashboardData = async () => {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadDashboardData = async (isManual = false) => {
+    if (isManual && refreshing) return;
+    if (isManual) setRefreshing(true);
     try {
       const [
         subRes,
@@ -86,7 +90,7 @@ const Home = () => {
         API.get("/subscription/overview"),
         API.get("/subscription/plans"),
         API.get("/hospital/get-all"),
-        API.get("/user/admin/admins"),
+        API.get("/user/admin/admins?role=hospital_admin"),
         API.get("/doctor/get-all?platform=1"),
         API.get("/review/get-all"),
         API.get("/webmessage/get-all"),
@@ -140,6 +144,8 @@ const Home = () => {
       }
     } catch (err) {
       console.warn("Dashboard data load error:", err);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -194,8 +200,11 @@ const Home = () => {
   }, [analytics, stats]);
 
   const adminCount = useMemo(() => {
-    return hospitalAdmins.length || (totalHospitals ? totalHospitals : 0);
-  }, [hospitalAdmins, totalHospitals]);
+    const hospitalOnly = (hospitalAdmins || []).filter((a) =>
+      /hospital/i.test(String(a?.role || "")),
+    );
+    return hospitalOnly.length;
+  }, [hospitalAdmins]);
 
   const activePlansCount = useMemo(() => {
     return subPlans.length || (subOverview?.activeSubscriptions ? 7 : 0);
@@ -225,6 +234,19 @@ const Home = () => {
         {/* ---------------------------------------------------- */}
         <section className="sa-hero-card">
           <div className="sa-hero-content">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "8px" }}>
+              <span className="sa-hero-badge">Super Admin Command</span>
+              <button
+                type="button"
+                className="btn btn-light"
+                onClick={() => loadDashboardData(true)}
+                disabled={refreshing}
+                style={{ padding: "8px 14px", fontSize: "0.84rem" }}
+              >
+                <span className={refreshing ? "sa-spin" : ""} aria-hidden="true">↻</span>{" "}
+                {refreshing ? "Refreshing..." : "Refresh Dashboard"}
+              </button>
+            </div>
             <div className="sa-hero-pill">
               <span className="sa-hero-pill-sparkle">✨</span>
               <span>Welcome Back!</span>

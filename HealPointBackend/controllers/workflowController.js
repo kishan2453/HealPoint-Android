@@ -4,7 +4,7 @@ import { triggerWorkflow } from "../services/workflowService.js";
 
 export const getWorkflows = async (req, res) => {
   try {
-    const hospitalId = req.query.hospitalId || req.user?.hospitalId;
+    const hospitalId = req.hospitalId || req.user?.hospitalId || req.query.hospitalId;
     const query = {};
 
     if (hospitalId) {

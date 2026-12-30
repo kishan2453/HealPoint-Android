@@ -111,7 +111,7 @@ const NAV_GROUPS = [
   },
 ];
 
-const Menus = ({ onLogoutRequest, collapsed = false }) => {
+const Menus = ({ onLogoutRequest, collapsed = false, onNavigate }) => {
   const reduxUser = useSelector((state) => state.auth?.user);
   const user = useMemo(() => {
     if (reduxUser) return reduxUser;
@@ -154,6 +154,9 @@ const Menus = ({ onLogoutRequest, collapsed = false }) => {
                       `nav-link sa-nav-link${isActive ? " active" : ""}`
                     }
                     to={item.to}
+                    onClick={() => {
+                      if (onNavigate) onNavigate();
+                    }}
                     title={collapsed ? item.label : undefined}
                   >
                     <span className="sa-nav-icon">{item.icon}</span>

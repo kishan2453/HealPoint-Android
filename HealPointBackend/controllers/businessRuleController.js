@@ -50,7 +50,7 @@ const DEFAULT_RULES = [
 
 export const getBusinessRules = async (req, res) => {
   try {
-    const hospitalId = req.query.hospitalId || req.user?.hospitalId;
+    const hospitalId = req.hospitalId || req.user?.hospitalId || req.query.hospitalId;
     const query = {};
     if (hospitalId) {
       query.$or = [{ hospitalId }, { hospitalId: null }];

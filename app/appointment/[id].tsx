@@ -84,6 +84,8 @@ function statusBadge(status?: string): {
       return { label: "Completed", variant: "primary" };
     case "cancel":
       return { label: "Cancelled", variant: "error" };
+    case "rejected":
+      return { label: "Rejected", variant: "error" };
     case "missed":
       return { label: "Missed", variant: "error" };
     default:
@@ -466,7 +468,10 @@ export default function AppointmentDetailScreen() {
     Boolean(appointment.meetingUrl) &&
     /^https:\/\/meet\.google\.com\//i.test(appointment.meetingUrl || "");
   const isEligibleToJoin =
-    hasValidMeet && status !== "cancel" && status !== "missed";
+    hasValidMeet &&
+    status !== "cancel" &&
+    status !== "rejected" &&
+    status !== "missed";
 
   const hasClinicalNotes = Boolean(
     appointment.diagnosis ||
@@ -655,7 +660,7 @@ export default function AppointmentDetailScreen() {
               </Text>
               <Text style={styles.hospitalName}>
                 <Ionicons name="business" size={12} color={Palette.textMuted} />{" "}
-                {appointment.hospitalName || "Affiliated Medical Center"}
+                {(typeof appointment.hospitalId === "object" && appointment.hospitalId && "name" in appointment.hospitalId ? String((appointment.hospitalId as { name?: string }).name || "") : "") || appointment.hospitalName || "Affiliated Medical Center"}
               </Text>
             </View>
           </View>
@@ -758,6 +763,23 @@ export default function AppointmentDetailScreen() {
               </Pressable>
             </View>
           ) : null}
+          {appointment.hospitalPhone ? (
+            <View style={styles.infoRow}>
+              <Ionicons
+                name="call-outline"
+                size={18}
+                color={Palette.primary}
+              />
+              <Text style={styles.infoLabel}>Hospital Phone</Text>
+              <Pressable
+                onPress={() =>
+                  Linking.openURL(`tel:${String(appointment.hospitalPhone).replace(/[^+\d]/g, "")}`)
+                }
+              >
+                <Text style={styles.linkValue}>{appointment.hospitalPhone}</Text>
+              </Pressable>
+            </View>
+          ) : null}
         </Card>
 
         {/* ---------------- Smart Care Journey (Production Visual Lifecycle) ---------------- */}
@@ -783,7 +805,8 @@ export default function AppointmentDetailScreen() {
         />
 
         {/* ---------------- Smart Appointment Preparation & Pre-Consultation Card ---------------- */}
-        {appointment.bookingStatus !== "cancel" ? (
+        {appointment.bookingStatus !== "cancel" &&
+        appointment.bookingStatus !== "rejected" ? (
           <Card padded style={styles.preparationCard}>
             <View style={styles.preparationHeaderRow}>
               <View style={styles.preparationIconBox}>

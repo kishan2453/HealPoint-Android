@@ -287,15 +287,18 @@ export default function ComplianceGovernanceCenter({ hospital }) {
           </div>
 
           <button
+            type="button"
             className="premier-btn-secondary"
             onClick={() => {
+              if (loading) return;
               loadOverview();
               loadEvents(pagination.page);
             }}
+            disabled={loading}
             title="Refresh logs"
           >
-            <FaSyncAlt className={loading ? "spin" : ""} />
-            <span>Refresh</span>
+            <FaSyncAlt className={loading ? "spin hp-spin" : ""} />
+            <span>{loading ? "Refreshing..." : "Refresh"}</span>
           </button>
 
           <button

@@ -10,7 +10,41 @@ import healthDocumentModel from "../models/healthDocumentModel.js";
 import notificationModel from "../models/notificationModel.js";
 import prescriptionModel from "../models/prescriptionModel.js";
 import medicationReminderModel from "../models/medicationReminderModel.js";
-import { broadcastQueueSync, broadcastAppointmentSync } from "../services/socketService.js";
+import { broadcastQueueSync, broadcastAppointmentSync, dispatchNotification } from "../services/socketService.js";
+import { normalizeHospitalRecord } from "./hospitalController.js";
+import { sanitizeDoctorRecord, sanitizePatientRecord, sanitizeAppointmentRecord, stripOversizedDataUri } from "../helpers/payloadSanitizer.js";
+import { isSuperAdminUser } from "../middlewares/authMiddlewares.js";
+
+const normalizeAppointmentStatusValue = (value) => {
+  const s = String(value || "").trim().toLowerCase();
+  if (!s) return "";
+  if (["cancelled", "canceled"].includes(s)) return "cancel";
+  if (["rejected", "reject"].includes(s)) return "rejected";
+  return s;
+};
+
+const enrichAppointmentWithHospital = (apt, fallbackHospital = null) => {
+  const plain = typeof apt.toObject === "function" ? apt.toObject() : { ...apt };
+  const normHosp =
+    plain.hospitalId && typeof plain.hospitalId === "object"
+      ? normalizeHospitalRecord(plain.hospitalId)
+      : fallbackHospital
+      ? normalizeHospitalRecord(fallbackHospital)
+      : null;
+  const hospitalPhone =
+    normHosp?.phone ||
+    normHosp?.contact?.reception ||
+    normHosp?.contact?.phone ||
+    normHosp?.contact?.emergency ||
+    normHosp?.emergencyPhone ||
+    "";
+  return {
+    ...plain,
+    hospitalId: normHosp || plain.hospitalId,
+    hospitalName: normHosp?.name || plain.hospitalName || "",
+    hospitalPhone,
+  };
+};
 
 const JWT_SECRET = process.env.JWT_SECRET || "healpoint_dev_secret_jwt_key_2026";
 
@@ -24,15 +58,16 @@ const formatDoctorTitle = (name = "") => {
 // Helper: Today IST Date Formats
 const getTodayDateFormats = () => {
   const now = new Date();
-  const istDate = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
-  const dd = String(istDate.getDate()).padStart(2, "0");
-  const mm = String(istDate.getMonth() + 1).padStart(2, "0");
-  const yyyy = istDate.getFullYear();
+  const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+  const [yyyyStr, mm, dd] = iso.split("-");
   return {
-    ddmmyyyy: `${dd}-${mm}-${yyyy}`,
-    slash: `${dd}/${mm}/${yyyy}`,
-    iso: `${yyyy}-${mm}-${dd}`,
-    dayName: istDate.toLocaleDateString("en-US", { weekday: "long" }),
+    ddmmyyyy: `${dd}-${mm}-${yyyyStr}`,
+    slash: `${dd}/${mm}/${yyyyStr}`,
+    iso,
+    dayName: new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "long",
+    }).format(now),
   };
 };
 
@@ -70,8 +105,9 @@ const formatDateDDMMYYYY = (d) => {
 
 export const getAllDoctors = async (req, res) => {
   try {
-    const { search, speciality, hospitalId, available, online } = req.query;
-    const filter = { isActive: true };
+    const { search, speciality, hospitalId, available, online, platform, limit } = req.query;
+    const isSuperPlatform = Boolean(platform === "1" || isSuperAdminUser(req.user));
+    const filter = isSuperPlatform ? {} : { isActive: true };
 
     if (search) {
       filter.$or = [
@@ -85,11 +121,31 @@ export const getAllDoctors = async (req, res) => {
     if (available === "true") filter.available = true;
     if (online === "true") filter.onlineStatus = "online";
 
-    const doctors = await doctorModel.find(filter).populate("hospitalId", "name location logo");
+    let query = doctorModel
+      .find(filter)
+      .select("-password")
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo");
+    if (limit && Number(limit) > 0) {
+      query = query.limit(Number(limit));
+    }
+    const rawDoctors = await query.lean();
+    const doctors = rawDoctors.map((doc) => {
+      const normHosp =
+        doc.hospitalId && typeof doc.hospitalId === "object"
+          ? normalizeHospitalRecord(doc.hospitalId)
+          : doc.hospitalId;
+      return {
+        ...doc,
+        hospitalId: normHosp,
+        hospitalName: normHosp?.name || doc.hospitalName || "",
+        hospitalPhone: normHosp?.phone || normHosp?.contact?.phone || normHosp?.contact?.reception || "",
+      };
+    });
+    const totalCount = limit ? await doctorModel.countDocuments(filter) : doctors.length;
     res.status(200).json({
       success: true,
       count: doctors.length,
-      totalCount: doctors.length,
+      totalCount,
       doctors,
     });
   } catch (error) {
@@ -103,8 +159,18 @@ export const getDoctorDetails = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ success: false, message: "Invalid doctor ID format" });
     }
-    const doctor = await doctorModel.findById(id).populate("hospitalId");
-    if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+    const rawDoctor = await doctorModel.findById(id).populate("hospitalId").lean();
+    if (!rawDoctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+    const normHosp =
+      rawDoctor.hospitalId && typeof rawDoctor.hospitalId === "object"
+        ? normalizeHospitalRecord(rawDoctor.hospitalId)
+        : rawDoctor.hospitalId;
+    const doctor = {
+      ...rawDoctor,
+      hospitalId: normHosp,
+      hospitalName: normHosp?.name || rawDoctor.hospitalName || "",
+      hospitalPhone: normHosp?.phone || normHosp?.contact?.phone || normHosp?.contact?.reception || "",
+    };
     res.status(200).json({ success: true, doctor });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -138,12 +204,13 @@ export const getOnlineDoctors = async (req, res) => {
 
     const doctors = await doctorModel
       .find(filter)
-      .populate("hospitalId", "name location logo image")
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo image")
       .sort({ onlineStatus: -1, rating: -1, reviewCount: -1 });
 
     const formatted = doctors.map((doc) => {
-      const hospitalObj =
+      const rawHospitalObj =
         doc.hospitalId && typeof doc.hospitalId === "object" ? doc.hospitalId : null;
+      const hospitalObj = rawHospitalObj ? normalizeHospitalRecord(rawHospitalObj) : null;
       return {
         _id: doc._id,
         name: doc.name,
@@ -223,6 +290,11 @@ export const loginDoctor = async (req, res) => {
       { expiresIn: "30d" }
     );
 
+    const normalizedHospital =
+      doctor.hospitalId && typeof doctor.hospitalId === "object"
+        ? normalizeHospitalRecord(doctor.hospitalId)
+        : doctor.hospitalId;
+
     res.status(200).json({
       success: true,
       message: "Doctor login successful",
@@ -233,11 +305,13 @@ export const loginDoctor = async (req, res) => {
         email: doctor.email,
         phone: doctor.phone,
         speciality: doctor.speciality,
-        hospitalId: doctor.hospitalId,
-        image: doctor.image,
+        hospitalId: normalizedHospital,
+        hospitalName: normalizedHospital?.name || doctor.hospitalName || "",
+        hospitalPhone: normalizedHospital?.phone || normalizedHospital?.contact?.reception || "",
+        image: stripOversizedDataUri(doctor.image),
         role: "doctor",
       },
-      hospital: doctor.hospitalId,
+      hospital: normalizedHospital,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -256,7 +330,14 @@ export const getDoctorProfile = async (req, res) => {
     }
     const doctor = await doctorModel.findById(id).populate("hospitalId");
     if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
-    res.status(200).json({ success: true, doctor, hospital: doctor.hospitalId });
+    const normalizedHosp =
+      doctor.hospitalId && typeof doctor.hospitalId === "object"
+        ? normalizeHospitalRecord(doctor.hospitalId)
+        : doctor.hospitalId;
+    const doctorObj = sanitizeDoctorRecord(doctor);
+    doctorObj.hospitalId = normalizedHosp;
+    if (normalizedHosp?.name) doctorObj.hospitalName = normalizedHosp.name;
+    res.status(200).json({ success: true, doctor: doctorObj, hospital: normalizedHosp });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -354,23 +435,53 @@ export const updateDoctorNotificationSettings = async (req, res) => {
 // 4. DOCTOR PANEL & DASHBOARD (GET /panel/:id)
 // ==========================================
 
+// Ensure an authenticated doctor can only access their own panel/appointments
+const enforceDoctorSelfAccess = (req, res, doctorId) => {
+  if (req.user && String(req.user.role || "").toLowerCase() === "doctor") {
+    const authDoctorId = String(req.user.id || req.user._id || "");
+    if (authDoctorId !== String(doctorId)) {
+      res.status(403).json({
+        success: false,
+        message: "Forbidden: You are not authorized to access another doctor's data",
+        code: "FORBIDDEN_DOCTOR_ACCESS",
+      });
+      return false;
+    }
+  }
+  return true;
+};
+
 export const getDoctorDashboardAndPanel = async (req, res) => {
   try {
     const doctorId = req.params.id || req.user?.id;
     if (!mongoose.Types.ObjectId.isValid(doctorId)) {
       return res.status(400).json({ success: false, message: "Invalid doctor ID" });
     }
+    if (!enforceDoctorSelfAccess(req, res, doctorId)) return;
 
     const doctor = await doctorModel.findById(doctorId).populate("hospitalId");
     if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
 
-    const appointments = await appointmentModel
+    const normalizedHosp =
+      doctor.hospitalId && typeof doctor.hospitalId === "object"
+        ? normalizeHospitalRecord(doctor.hospitalId)
+        : doctor.hospitalId;
+    const doctorObj = sanitizeDoctorRecord(doctor);
+    doctorObj.hospitalId = normalizedHosp;
+    if (normalizedHosp?.name) doctorObj.hospitalName = normalizedHosp.name;
+
+    const rawAppointments = await appointmentModel
       .find({ doctorId })
       .populate("userId", "name email phone image gender age dob bloodGroup")
-      .populate("hospitalId", "name location logo")
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo")
       .sort({ createdAt: -1 });
+    const appointments = rawAppointments.map((apt) =>
+      sanitizeAppointmentRecord(enrichAppointmentWithHospital(apt, normalizedHosp))
+    );
 
     const todayDates = getTodayDateFormats();
+    const [tdd, tmm, tyyyy] = todayDates.ddmmyyyy.split("-").map(Number);
+    const todayStartMs = new Date(tyyyy, tmm - 1, tdd, 0, 0, 0, 0).getTime();
     const todayAppointments = [];
     const upcomingAppointments = [];
     let todayRevenue = 0;
@@ -382,22 +493,38 @@ export const getDoctorDashboardAndPanel = async (req, res) => {
     const patientSet = new Set();
 
     appointments.forEach((apt) => {
+      const cleanDate = String(apt.slotDate || "").trim().split("T")[0];
+      const dateParts = cleanDate.split(/[-/]/);
+      const normalizedDDMMYYYY =
+        dateParts.length === 3
+          ? dateParts[0].length === 4
+            ? `${dateParts[2].padStart(2, "0")}-${dateParts[1].padStart(2, "0")}-${dateParts[0]}`
+            : `${dateParts[0].padStart(2, "0")}-${dateParts[1].padStart(2, "0")}-${dateParts[2]}`
+          : cleanDate;
       const isToday =
+        normalizedDDMMYYYY === todayDates.ddmmyyyy ||
         apt.slotDate === todayDates.ddmmyyyy ||
         apt.slotDate === todayDates.slash ||
         apt.slotDate === todayDates.iso;
 
       if (isToday) todayAppointments.push(apt);
+      const [dd, mm, yyyy] = normalizedDDMMYYYY.split("-").map(Number);
+      const dMs = yyyy && mm && dd ? new Date(yyyy, mm - 1, dd, 0, 0, 0, 0).getTime() : 0;
 
       if (apt.userId?._id) patientSet.add(apt.userId._id.toString());
 
-      const status = (apt.status || "pending").toLowerCase();
+      const status = String(apt.status || "pending").trim().toLowerCase();
       if (status === "pending") pendingCount++;
-      else if (status === "confirmed") confirmedCount++;
+      else if (status === "confirmed" || status === "rescheduled") confirmedCount++;
       else if (status === "completed") completedCount++;
-      else if (status === "cancel" || status === "missed") cancelledCount++;
+      else if (["cancel", "cancelled", "missed", "rejected"].includes(status)) cancelledCount++;
 
-      const isPaid = apt.payment === true || apt.paymentStatus === "SUCCESS" || apt.paymentStatus === "paid";
+      if (dMs > todayStartMs && !["cancel", "cancelled", "missed", "completed", "rejected"].includes(status)) {
+        upcomingAppointments.push(apt);
+      }
+
+      const payNorm = String(apt.paymentStatus || "").toLowerCase();
+      const isPaid = apt.payment === true || ["paid", "success", "succeeded", "captured"].includes(payNorm);
       const amt = Number(apt.amount || apt.billing?.totalAmount || 0);
       if (isPaid || status === "completed") {
         totalRevenue += amt;
@@ -418,11 +545,14 @@ export const getDoctorDashboardAndPanel = async (req, res) => {
 
     const dashboard = {
       totals: {
+        all: appointments.length,
         today: todayAppointments.length,
+        upcoming: upcomingAppointments.length,
         pending: pendingCount,
         confirmed: confirmedCount,
         completed: completedCount,
         cancelled: cancelledCount,
+        todayEarnings: todayRevenue,
         revenue: totalRevenue,
         patients: patientSet.size,
       },
@@ -431,17 +561,15 @@ export const getDoctorDashboardAndPanel = async (req, res) => {
         today: todayRevenue,
       },
       todayAppointments,
-      upcomingAppointments: appointments.filter((a) =>
-        ["pending", "confirmed"].includes((a.status || "").toLowerCase())
-      ),
+      upcomingAppointments,
       allAppointments: appointments,
       notifications: formattedNotifications,
     };
 
     res.status(200).json({
       success: true,
-      doctor,
-      hospital: doctor.hospitalId,
+      doctor: doctorObj,
+      hospital: normalizedHosp,
       dashboard,
     });
   } catch (error) {
@@ -459,9 +587,14 @@ export const getDoctorQueue = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(doctorId)) {
       return res.status(400).json({ success: false, message: "Invalid doctor ID" });
     }
+    if (!enforceDoctorSelfAccess(req, res, doctorId)) return;
 
     const doctor = await doctorModel.findById(doctorId).populate("hospitalId");
     if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+    const normalizedQueueHospital =
+      doctor.hospitalId && typeof doctor.hospitalId === "object"
+        ? normalizeHospitalRecord(doctor.hospitalId)
+        : null;
 
     const todayDates = getTodayDateFormats();
     const queryDate = req.query.date;
@@ -471,11 +604,14 @@ export const getDoctorQueue = async (req, res) => {
       filter.slotDate = queryDate;
     }
 
-    let appointments = await appointmentModel
+    const rawQueueAppointments = await appointmentModel
       .find(filter)
       .populate("userId", "name email phone image gender age dob bloodGroup")
-      .populate("hospitalId", "name location")
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo")
       .sort({ slotDate: 1, slotTime: 1, createdAt: 1 });
+    let appointments = rawQueueAppointments.map((a) =>
+      enrichAppointmentWithHospital(a, normalizedQueueHospital)
+    );
 
     // If queryDate wasn't provided, prioritize today's appointments
     if (!queryDate) {
@@ -518,7 +654,8 @@ export const getDoctorQueue = async (req, res) => {
     const summary = {
       todayDate: todayDates.ddmmyyyy,
       doctorName: formatDoctorTitle(doctor.name),
-      hospitalName: doctor.hospitalId?.name || "HealPoint Partner Hospital",
+      hospitalName: normalizedQueueHospital?.name || doctor.hospitalName || "HealPoint Partner Hospital",
+      hospitalPhone: normalizedQueueHospital?.phone || normalizedQueueHospital?.contact?.reception || "",
       department: doctor.department || doctor.speciality || "OPD",
       totalToday: appointments.length,
       waitingCount: sections.waiting.length,
@@ -548,7 +685,7 @@ export const getDoctorQueue = async (req, res) => {
 export const handleDoctorQueueAction = async (req, res) => {
   try {
     const { appointmentId } = req.params;
-    const { action, reason, notes } = req.body;
+    const { action, reason, notes } = req.body || {};
 
     if (!mongoose.Types.ObjectId.isValid(appointmentId)) {
       return res.status(400).json({ success: false, message: "Invalid appointment ID" });
@@ -1289,7 +1426,7 @@ export const getDoctorPatients = async (req, res) => {
         const id = u._id.toString();
         if (!patientMap.has(id)) {
           patientMap.set(id, {
-            ...u.toObject(),
+            ...sanitizePatientRecord(u),
             lastVisitDate: apt.slotDate || apt.createdAt,
             lastStatus: apt.status,
             totalVisits: 1,
@@ -2101,17 +2238,93 @@ export const completeDoctorConsultation = async (req, res) => {
 export const getDoctorAppointments = async (req, res) => {
   try {
     const doctorId = req.params.id || req.user?.id;
-    const appointments = await appointmentModel
+    if (!mongoose.Types.ObjectId.isValid(doctorId)) {
+      return res.status(400).json({ success: false, message: "Invalid doctor ID" });
+    }
+    if (!enforceDoctorSelfAccess(req, res, doctorId)) return;
+    const { view, status, search, consultationType, paymentStatus } = req.query || {};
+    const allAppointments = await appointmentModel
       .find({ doctorId })
       .populate("userId", "name email phone image")
-      .populate("hospitalId", "name location")
-      .sort({ createdAt: -1 });
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const todayFormats = getTodayDateFormats();
+    const istParts = todayFormats.ddmmyyyy.split("-").map(Number);
+    const todayStartMs = new Date(istParts[2], istParts[1] - 1, istParts[0], 0, 0, 0, 0).getTime();
+
+    const toNormDDMM = (val) => {
+      const clean = String(val || "").trim().split("T")[0];
+      const parts = clean.split(/[-/]/);
+      if (parts.length !== 3) return clean;
+      return parts[0].length === 4
+        ? `${parts[2].padStart(2, "0")}-${parts[1].padStart(2, "0")}-${parts[0]}`
+        : `${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}-${parts[2]}`;
+    };
+
+    const counts = { all: allAppointments.length, today: 0, upcoming: 0, pending: 0, confirmed: 0, completed: 0, cancelled: 0 };
+    const normalizedList = allAppointments.map((apt) => {
+      const normHosp = apt.hospitalId && typeof apt.hospitalId === "object" ? normalizeHospitalRecord(apt.hospitalId) : apt.hospitalId;
+      const normDate = toNormDDMM(apt.slotDate);
+      const isToday = normDate === todayFormats.ddmmyyyy;
+      const st = String(apt.status || "pending").toLowerCase();
+      if (isToday) counts.today += 1;
+      const [dd, mm, yyyy] = normDate.split("-").map(Number);
+      const dMs = yyyy && mm && dd ? new Date(yyyy, mm - 1, dd, 0, 0, 0, 0).getTime() : 0;
+      if (dMs > todayStartMs && !["cancel", "cancelled", "missed", "completed", "rejected"].includes(st)) counts.upcoming += 1;
+      if (st === "pending") counts.pending += 1;
+      if (st === "confirmed" || st === "rescheduled") counts.confirmed += 1;
+      if (st === "completed") counts.completed += 1;
+      if (["cancel", "cancelled", "missed", "rejected"].includes(st)) counts.cancelled += 1;
+      return sanitizeAppointmentRecord({
+        ...apt,
+        hospitalId: normHosp,
+        hospitalName: normHosp?.name || apt.hospitalName || "",
+        hospitalPhone: normHosp?.phone || normHosp?.contact?.phone || normHosp?.contact?.reception || "",
+        isToday,
+      });
+    });
+
+    let filtered = normalizedList;
+    if (view && view !== "all") {
+      if (view === "today") filtered = filtered.filter((a) => a.isToday);
+      else if (view === "upcoming") filtered = filtered.filter((a) => {
+        const [dd, mm, yyyy] = toNormDDMM(a.slotDate).split("-").map(Number);
+        const dMs = yyyy && mm && dd ? new Date(yyyy, mm - 1, dd, 0, 0, 0, 0).getTime() : 0;
+        const st = String(a.status || "").toLowerCase();
+        return dMs > todayStartMs && !["cancel", "cancelled", "missed", "completed", "rejected"].includes(st);
+      });
+      else if (view === "pending") filtered = filtered.filter((a) => String(a.status || "").toLowerCase() === "pending");
+      else if (view === "confirmed") filtered = filtered.filter((a) => ["confirmed", "rescheduled"].includes(String(a.status || "").toLowerCase()));
+      else if (view === "completed") filtered = filtered.filter((a) => String(a.status || "").toLowerCase() === "completed");
+      else if (view === "cancelled") filtered = filtered.filter((a) => ["cancel", "cancelled", "missed", "rejected"].includes(String(a.status || "").toLowerCase()));
+    }
+    if (status && status !== "all") {
+      filtered = filtered.filter((a) => String(a.status || "").toLowerCase() === String(status).toLowerCase());
+    }
+    if (consultationType && consultationType !== "all") {
+      filtered = filtered.filter((a) => (a.consultationType || "clinic") === consultationType);
+    }
+    if (paymentStatus && paymentStatus !== "all") {
+      filtered = filtered.filter((a) => String(a.paymentStatus || "").toLowerCase() === String(paymentStatus).toLowerCase());
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      filtered = filtered.filter((a) => {
+        const pName = String(a.patientName || a.userId?.name || "").toLowerCase();
+        const pPhone = String(a.patientPhone || a.userId?.phone || "").toLowerCase();
+        const aptRef = String(a.appointmentId || a._id || "").toLowerCase();
+        return pName.includes(q) || pPhone.includes(q) || aptRef.includes(q);
+      });
+    }
 
     res.status(200).json({
       success: true,
-      count: appointments.length,
-      totalCount: appointments.length,
-      appointments,
+      count: filtered.length,
+      totalCount: normalizedList.length,
+      counts,
+      appointments: filtered,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -2121,18 +2334,64 @@ export const getDoctorAppointments = async (req, res) => {
 export const updateDoctorAppointmentStatus = async (req, res) => {
   try {
     const id = req.params.aptId || req.params.id;
-    const { status, notes, meetingUrl } = req.body;
+    const { status, notes, reason, meetingUrl } = req.body || {};
     const appointment = await appointmentModel.findById(id);
     if (!appointment) {
       return res.status(404).json({ success: false, message: "Appointment not found" });
     }
+    if (!enforceDoctorSelfAccess(req, res, appointment.doctorId)) return;
 
-    if (status) appointment.status = status;
-    if (notes) {
-      appointment.medicalNotes = (appointment.medicalNotes ? appointment.medicalNotes + "\n" : "") + notes;
+    const normalizedStatus = normalizeAppointmentStatusValue(status);
+    if (normalizedStatus) appointment.status = normalizedStatus;
+    const noteText = notes || reason;
+    if (noteText) {
+      appointment.medicalNotes = (appointment.medicalNotes ? appointment.medicalNotes + "\n" : "") + noteText;
     }
     if (meetingUrl) appointment.meetingUrl = meetingUrl;
     await appointment.save();
+    try {
+      if (appointment.userId && normalizedStatus) {
+        const titleMap = {
+          confirmed: "Appointment Confirmed",
+          completed: "Consultation Completed",
+          cancel: "Appointment Cancelled by Doctor",
+          rejected: "Appointment Rejected by Doctor",
+        };
+        dispatchNotification({
+          userId: appointment.userId,
+          recipientRole: "patient",
+          title: titleMap[normalizedStatus] || "Appointment Status Updated",
+          message: `Your appointment on ${appointment.slotDate} at ${appointment.slotTime} status is now ${normalizedStatus}.`,
+          type: "appointment",
+          category: "appointment",
+          priority: ["cancel", "rejected"].includes(normalizedStatus) ? "high" : "normal",
+          refId: appointment._id.toString(),
+          refModel: "Appointment",
+        }).catch(() => {});
+      }
+      if (appointment.hospitalId && normalizedStatus) {
+        dispatchNotification({
+          hospitalId: appointment.hospitalId,
+          recipientRole: "hospital_admin",
+          title: "Appointment Updated by Doctor",
+          message: `Appointment #${appointment.appointmentId || appointment._id} status updated to ${normalizedStatus}.`,
+          type: "appointment",
+          category: "appointment",
+          refId: appointment._id.toString(),
+          refModel: "Appointment",
+        }).catch(() => {});
+      }
+    } catch {}
+    broadcastAppointmentSync({
+      hospitalId: appointment.hospitalId,
+      doctorId: appointment.doctorId,
+      userId: appointment.userId,
+      appointmentId: appointment._id,
+      status: appointment.status,
+      paymentStatus: appointment.paymentStatus,
+      slotDate: appointment.slotDate,
+      slotTime: appointment.slotTime,
+    });
 
     res.status(200).json({
       success: true,
@@ -2147,18 +2406,75 @@ export const updateDoctorAppointmentStatus = async (req, res) => {
 export const rescheduleDoctorAppointment = async (req, res) => {
   try {
     const id = req.params.aptId || req.params.id;
-    const { date, slotTime, reason } = req.body;
+    const { date, slotDate, slotTime, reason } = req.body || {};
 
     const appointment = await appointmentModel.findById(id);
     if (!appointment) return res.status(404).json({ success: false, message: "Appointment not found" });
+    if (!enforceDoctorSelfAccess(req, res, appointment.doctorId)) return;
 
-    if (date) appointment.slotDate = date;
-    if (slotTime) appointment.slotTime = slotTime;
+    const nextDateRaw = date || slotDate;
+    const nextDate = nextDateRaw ? formatDateDDMMYYYY(parseDateString(nextDateRaw)) : "";
+    const resolvedNextDate = nextDate && !/NaN/.test(nextDate) ? nextDate : (nextDateRaw || appointment.slotDate);
+    const resolvedNextTime = slotTime || appointment.slotTime;
+
+    const conflicting = await appointmentModel.findOne({
+      _id: { $ne: appointment._id },
+      doctorId: appointment.doctorId,
+      $or: [{ slotDate: resolvedNextDate }, ...(nextDateRaw ? [{ slotDate: nextDateRaw }] : [])],
+      slotTime: resolvedNextTime,
+      status: { $nin: ["cancel", "cancelled", "missed", "rejected"] },
+    });
+    if (conflicting) {
+      return res.status(409).json({
+        success: false,
+        code: "SLOT_ALREADY_BOOKED",
+        message: "Selected slot is already booked for another appointment. Please choose a different slot.",
+      });
+    }
+
+    appointment.slotDate = resolvedNextDate;
+    appointment.slotTime = resolvedNextTime;
     appointment.status = "rescheduled";
     if (reason) {
       appointment.medicalNotes = (appointment.medicalNotes ? appointment.medicalNotes + "\n" : "") + `Rescheduled: ${reason}`;
     }
     await appointment.save();
+    try {
+      if (appointment.userId) {
+        dispatchNotification({
+          userId: appointment.userId,
+          recipientRole: "patient",
+          title: "Appointment Rescheduled",
+          message: `Your doctor rescheduled your appointment to ${appointment.slotDate} at ${appointment.slotTime}.`,
+          type: "appointment",
+          category: "appointment",
+          refId: appointment._id.toString(),
+          refModel: "Appointment",
+        }).catch(() => {});
+      }
+      if (appointment.hospitalId) {
+        dispatchNotification({
+          hospitalId: appointment.hospitalId,
+          recipientRole: "hospital_admin",
+          title: "Appointment Rescheduled by Doctor",
+          message: `Appointment for ${appointment.patientName || "patient"} moved to ${appointment.slotDate} at ${appointment.slotTime}.`,
+          type: "appointment",
+          category: "appointment",
+          refId: appointment._id.toString(),
+          refModel: "Appointment",
+        }).catch(() => {});
+      }
+    } catch {}
+    broadcastAppointmentSync({
+      hospitalId: appointment.hospitalId,
+      doctorId: appointment.doctorId,
+      userId: appointment.userId,
+      appointmentId: appointment._id,
+      status: appointment.status,
+      paymentStatus: appointment.paymentStatus,
+      slotDate: appointment.slotDate,
+      slotTime: appointment.slotTime,
+    });
 
     res.status(200).json({
       success: true,
@@ -2193,7 +2509,7 @@ export const submitDoctorVerification = async (req, res) => {
 export const toggleDoctorQueuePause = async (req, res) => {
   try {
     const doctorId = req.params.id || req.user?.id;
-    const { paused, reason } = req.body;
+    const { paused, reason } = req.body || {};
 
     if (!mongoose.Types.ObjectId.isValid(doctorId)) {
       return res.status(400).json({ success: false, message: "Invalid doctor ID" });
@@ -2263,6 +2579,265 @@ export const updateDoctorCapacityAndBreak = async (req, res) => {
         maxAppointmentsPerDay: doctor.maxAppointmentsPerDay,
         breakTimes: doctor.breakTimes,
       },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const fileToDataUri = (file) => {
+  if (!file || !file.buffer) return "";
+  const mime = file.mimetype || "image/jpeg";
+  return `data:${mime};base64,${file.buffer.toString("base64")}`;
+};
+
+export const signupDoctor = async (req, res) => {
+  try {
+    const {
+      name,
+      email,
+      password,
+      phone,
+      hospitalId,
+      department,
+      speciality,
+      specialization,
+      experience,
+      degree,
+    } = req.body || {};
+
+    if (!name || !email || !password || String(password).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Name, email, and password (min 6 chars) are required",
+      });
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    const existing = await doctorModel.findOne({ email: cleanEmail });
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: "A doctor account with this email already exists",
+      });
+    }
+
+    let hospitalDoc = null;
+    if (hospitalId && mongoose.Types.ObjectId.isValid(hospitalId)) {
+      hospitalDoc = await hospitalModel.findById(hospitalId);
+    }
+
+    const hashedPassword = await bcrypt.hash(String(password), 10);
+    const created = await doctorModel.create({
+      name: String(name).trim(),
+      email: cleanEmail,
+      password: hashedPassword,
+      phone: phone ? String(phone).trim() : "",
+      hospitalId: hospitalDoc?._id || undefined,
+      hospitalName: hospitalDoc?.name || "",
+      department: department ? String(department).trim() : "",
+      speciality: String(speciality || specialization || department || "General Physician").trim(),
+      specialization: specialization ? String(specialization).trim() : "",
+      experience: Number(experience) > 0 ? Number(experience) : 1,
+      degree: degree ? String(degree).trim() : "MBBS",
+      verificationStatus: "Pending",
+      isActive: true,
+      available: true,
+    });
+
+    const safeDoc = sanitizeDoctorRecord(created);
+    return res.status(201).json({
+      success: true,
+      message: "Doctor registration submitted successfully. Please sign in.",
+      doctor: safeDoc,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const addDoctorByAdmin = async (req, res) => {
+  try {
+    const body = req.body || {};
+    const { name, email, password, about, speciality, fees, experience, degree, address, phone, hospitalId, department, qualification, registrationNumber } = body;
+    if (!name || !email || !password || !speciality) {
+      return res.status(400).json({
+        success: false,
+        message: "Doctor name, email, password, and speciality are required",
+      });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    const existing = await doctorModel.findOne({ email: cleanEmail });
+    if (existing) {
+      return res.status(409).json({ success: false, message: "Doctor email already exists" });
+    }
+
+    let hospitalDoc = null;
+    if (hospitalId && mongoose.Types.ObjectId.isValid(hospitalId)) {
+      hospitalDoc = await hospitalModel.findById(hospitalId);
+    }
+    const imageFile = req.files?.image?.[0] || req.file;
+    const imageUrl = imageFile ? fileToDataUri(imageFile) : body.image || "";
+
+    const hashedPassword = await bcrypt.hash(String(password), 10);
+    const doctor = await doctorModel.create({
+      name: String(name).trim(),
+      email: cleanEmail,
+      password: hashedPassword,
+      phone: phone ? String(phone).trim() : "",
+      about: about ? String(about).trim() : "",
+      speciality: String(speciality).trim(),
+      department: department ? String(department).trim() : String(speciality).trim(),
+      fees: Number(fees) || 500,
+      experience: Number(experience) || 1,
+      degree: degree ? String(degree).trim() : "MBBS",
+      qualification: qualification ? String(qualification).trim() : "",
+      registrationNumber: registrationNumber ? String(registrationNumber).trim() : "",
+      clinicInfo: {
+        address: address ? String(address).trim() : "",
+        name: hospitalDoc?.name || "",
+        phone: phone ? String(phone).trim() : "",
+        email: cleanEmail,
+      },
+      hospitalId: hospitalDoc?._id || undefined,
+      hospitalName: hospitalDoc?.name || "",
+      image: imageUrl,
+      verificationStatus: "Verified",
+      isActive: true,
+      available: true,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Doctor added successfully",
+      doctor: sanitizeDoctorRecord(doctor),
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateDoctorByAdmin = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid doctor ID" });
+    }
+    const doctor = await doctorModel.findById(id);
+    if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+
+    const body = req.body || {};
+    const fields = ["name", "email", "about", "speciality", "department", "degree", "phone", "qualification", "registrationNumber", "onlineStatus"];
+    fields.forEach((f) => {
+      if (body[f] !== undefined) doctor[f] = String(body[f]).trim();
+    });
+    if (body.fees !== undefined) doctor.fees = Number(body.fees) || doctor.fees;
+    if (body.experience !== undefined) doctor.experience = Number(body.experience) || doctor.experience;
+    if (body.address !== undefined) {
+      doctor.clinicInfo = { ...(doctor.clinicInfo || {}), address: String(body.address).trim() };
+    }
+    if (body.hospitalId && mongoose.Types.ObjectId.isValid(body.hospitalId)) {
+      const hosp = await hospitalModel.findById(body.hospitalId);
+      if (hosp) {
+        doctor.hospitalId = hosp._id;
+        doctor.hospitalName = hosp.name;
+      }
+    }
+    const imageFile = req.files?.image?.[0] || req.file;
+    if (imageFile) {
+      doctor.image = fileToDataUri(imageFile);
+    }
+    await doctor.save();
+    const updated = await doctorModel.findById(id).select("-password").populate("hospitalId");
+    return res.status(200).json({
+      success: true,
+      message: "Doctor updated successfully",
+      doctor: updated,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteDoctorByAdmin = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid doctor ID" });
+    }
+    const doctor = await doctorModel.findById(id);
+    if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+    const apptCount = await appointmentModel.countDocuments({ doctorId: doctor._id });
+    if (apptCount > 0) {
+      doctor.isActive = false;
+      doctor.available = false;
+      await doctor.save();
+      return res.status(200).json({
+        success: true,
+        message: "Doctor has existing appointments and was deactivated instead of hard-deleted",
+      });
+    }
+    await doctorModel.deleteOne({ _id: doctor._id });
+    return res.status(200).json({ success: true, message: "Doctor deleted successfully" });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateDoctorStatusByAdmin = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid doctor ID" });
+    }
+    const { availableStatus, available, isActive } = req.body || {};
+    const doctor = await doctorModel.findById(id);
+    if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+    if (availableStatus !== undefined) doctor.available = Boolean(availableStatus);
+    if (available !== undefined) doctor.available = Boolean(available);
+    if (isActive !== undefined) doctor.isActive = Boolean(isActive);
+    await doctor.save();
+    return res.status(200).json({
+      success: true,
+      message: "Doctor status updated successfully",
+      doctor: sanitizeDoctorRecord(doctor),
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateDoctorVerificationStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid doctor ID" });
+    }
+    const { status, note, requestedDocuments } = req.body || {};
+    const validStatuses = ["Pending", "Verified", "Rejected", "Correction Requested", "Suspended", "Blocked"];
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid verification status" });
+    }
+    const doctor = await doctorModel.findById(id);
+    if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found" });
+
+    doctor.verificationStatus = status;
+    if (status === "Verified") {
+      doctor.isActive = true;
+      doctor.verifiedAt = new Date();
+    } else if (status === "Suspended" || status === "Blocked" || status === "Rejected") {
+      doctor.available = false;
+      if (status === "Blocked") doctor.isActive = false;
+    }
+    if (note) doctor.verificationNote = String(note);
+    if (Array.isArray(requestedDocuments)) doctor.requestedDocuments = requestedDocuments;
+
+    await doctor.save();
+    const updated = await doctorModel.findById(id).select("-password").populate("hospitalId");
+    return res.status(200).json({
+      success: true,
+      message: `Doctor verification status updated to ${status}`,
+      doctor: updated,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

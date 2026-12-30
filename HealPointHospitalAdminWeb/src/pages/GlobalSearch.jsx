@@ -24,7 +24,7 @@ export default function GlobalSearch({ onNavigateTab }) {
 
     try {
       setLoading(true);
-      const res = await api.get(`/global-search?query=${encodeURIComponent(query)}&category=${category}`);
+      const res = await api.get(`/api/v1/global-search?query=${encodeURIComponent(query)}&category=${category}`);
       if (res.data?.success) {
         setResults(res.data);
       }

@@ -1830,10 +1830,19 @@ table tbody tr:hover,
   overflow-x: hidden !important;
   -webkit-overflow-scrolling: touch !important;
   scroll-behavior: smooth !important;
-  display: flex !important;
-  flex-direction: column !important;
+  display: block !important;
   background: #f8fafc !important;
   padding: 0 clamp(20px, 3.5vw, 42px) 140px !important;
+}
+
+.dp-main > *,
+.dp-panel,
+.panel,
+.dp-panel-content {
+  overflow: visible !important;
+  height: auto !important;
+  max-height: none !important;
+  flex-shrink: 0 !important;
 }
 
 /* Ensure table wrapper never traps vertical scrolling or clips rows */
@@ -1843,6 +1852,8 @@ table tbody tr:hover,
   border-radius: 14px !important;
   overflow-x: auto !important;
   overflow-y: visible !important;
+  height: auto !important;
+  max-height: none !important;
   -webkit-overflow-scrolling: touch !important;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03) !important;
   margin-bottom: 24px !important;
@@ -1850,10 +1861,20 @@ table tbody tr:hover,
   max-width: 100% !important;
 }
 
-.dp-data-table {
+.dp-data-table,
+.dp-table-wrapper table {
   width: 100% !important;
+  min-width: 960px !important;
   border-collapse: collapse !important;
   text-align: left !important;
+  overflow: visible !important;
+}
+
+@media (max-width: 820px) {
+  .dp-data-table,
+  .dp-table-wrapper table {
+    min-width: 0 !important;
+  }
 }
 
 .dp-data-table tbody tr {
@@ -2256,7 +2277,129 @@ table tbody tr:hover,
   flex-shrink: 0 !important;
 }
 
-/* Ensure clean full page vertical scrolling */
+/* Ensure clean full page vertical scrolling + Appointments Summary Grid */
 .dp-main {
   padding-bottom: 150px !important;
+}
+
+.dp-appt-page-header {
+  display: flex !important;
+  align-items: flex-start !important;
+  justify-content: space-between !important;
+  gap: 16px !important;
+  flex-wrap: wrap !important;
+  margin-bottom: 18px !important;
+  padding-bottom: 16px !important;
+  border-bottom: 1.5px solid #f1f5f9 !important;
+}
+
+.dp-appt-header-meta {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  margin-top: 6px !important;
+}
+
+.dp-appt-count-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 5px 11px !important;
+  border-radius: 999px !important;
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  border: 1px solid #bfdbfe !important;
+  font-size: 0.78rem !important;
+  font-weight: 800 !important;
+}
+
+.dp-appt-summary-grid {
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  margin-bottom: 18px !important;
+}
+
+.dp-appt-summary-card {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  padding: 13px 14px !important;
+  border-radius: 12px !important;
+  border: 1.5px solid #e2e8f0 !important;
+  background: #ffffff !important;
+  color: #334155 !important;
+  cursor: pointer !important;
+  text-align: left !important;
+  transition: all 0.16s ease !important;
+  min-width: 0 !important;
+}
+
+.dp-appt-summary-card:hover {
+  border-color: #60a5fa !important;
+  background: #f8fbff !important;
+  transform: translateY(-1px) !important;
+}
+
+.dp-appt-summary-card.active {
+  border-color: #2563eb !important;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.24) !important;
+}
+
+.dp-appt-summary-label {
+  font-size: 0.72rem !important;
+  font-weight: 750 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  opacity: 0.85 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 100% !important;
+}
+
+.dp-appt-summary-val {
+  font-size: 1.45rem !important;
+  font-weight: 850 !important;
+  line-height: 1.1 !important;
+  color: #0f172a !important;
+}
+
+.dp-appt-summary-card.active .dp-appt-summary-val,
+.dp-appt-summary-card.active .dp-appt-summary-label {
+  color: #ffffff !important;
+}
+
+.dp-page-size-select {
+  width: auto !important;
+  min-width: 96px !important;
+  padding: 6px 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid #cbd5e1 !important;
+  background: #ffffff !important;
+  color: #334155 !important;
+  font-size: 0.78rem !important;
+  font-weight: 700 !important;
+}
+
+@media (max-width: 1280px) {
+  .dp-appt-summary-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .dp-appt-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .dp-pagination {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 10px !important;
+  }
 }

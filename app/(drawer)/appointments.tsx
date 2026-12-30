@@ -461,6 +461,7 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   tab: {
+    flexShrink: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -493,6 +494,7 @@ const styles = StyleSheet.create({
     gap: Spacing.xs,
   },
   familyChip: {
+    flexShrink: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

@@ -7,6 +7,11 @@ const hospitalSchema = new mongoose.Schema(
     logo: { type: String, default: "" },
     coverImage: { type: String, default: "" },
     about: { type: String, default: "" },
+    address: { type: String, default: "" },
+    phone: { type: String, default: "" },
+    emergencyPhone: { type: String, default: "" },
+    email: { type: String, default: "" },
+    website: { type: String, default: "" },
     location: {
       address: { type: String, default: "" },
       city: { type: String, default: "" },

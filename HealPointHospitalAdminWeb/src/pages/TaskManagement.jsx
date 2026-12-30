@@ -44,8 +44,8 @@ export default function TaskManagement() {
       if (overdueOnly) params.set("overdueOnly", "true");
 
       const [resTasks, resAnalytics] = await Promise.all([
-        api.get(`/tasks?${params.toString()}`),
-        api.get(`/tasks/analytics/workload`),
+        api.get(`/api/v1/tasks?${params.toString()}`),
+        api.get(`/api/v1/tasks/analytics/workload`),
       ]);
 
       if (resTasks.data?.success) {
@@ -67,7 +67,7 @@ export default function TaskManagement() {
 
   const handleStatusChange = async (taskId, newStatus) => {
     try {
-      const res = await api.patch(`/tasks/${taskId}/status`, { status: newStatus });
+      const res = await api.patch(`/api/v1/tasks/${taskId}/status`, { status: newStatus });
       if (res.data?.success) {
         toast.success(`Task status updated to ${newStatus}`);
         fetchTasks();
@@ -81,7 +81,7 @@ export default function TaskManagement() {
     e.preventDefault();
     if (!commentText.trim()) return;
     try {
-      const res = await api.post(`/tasks/${selectedTaskForComment._id}/comments`, {
+      const res = await api.post(`/api/v1/tasks/${selectedTaskForComment._id}/comments`, {
         text: commentText,
       });
       if (res.data?.success) {
@@ -111,7 +111,7 @@ export default function TaskManagement() {
         },
       };
 
-      const res = await api.post("/tasks", payload);
+      const res = await api.post("/api/v1/tasks", payload);
       if (res.data?.success) {
         toast.success("Task assigned successfully");
         setShowCreateModal(false);

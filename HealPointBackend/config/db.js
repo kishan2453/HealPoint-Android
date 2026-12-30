@@ -3,130 +3,187 @@ import "colors";
 
 let cachedPromise = null;
 
-const HOSPITAL_MAP = {
-  "City Care Hospital": {
-    name: "HealPoint Demo Hospital 01 (Central)",
-    address: "101 Innovation Blvd, Demo Tech City, Ahmedabad",
-    phone: "+91 00000 11001",
-    email: "hospital01@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+const AUTHENTIC_HOSPITAL_MAP = {
+  "6a75591239e18c787b99fbff": {
+    name: "City Care Hospital",
+    email: "citycarehospital@gmail.com",
+    slug: "city-care-hospital",
+    phone: "+91 79 9000 6001",
+    emergencyPhone: "+91 79 9000 6000",
   },
-  "Apollo Hospital": {
-    name: "HealPoint Demo Hospital 02 (North Campus)",
-    address: "202 Academic Ring Road, Demo Health Park, Ahmedabad",
-    phone: "+91 00000 11002",
-    email: "hospital02@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+  "6a75591239e18c787b99fbfe": {
+    name: "Apollo Hospital",
+    email: "apollohospital@gmail.com",
+    slug: "apollo-hospital",
+    phone: "+91 79 5000 2001",
+    emergencyPhone: "+91 79 5000 2000",
   },
-  "Anand Hospital": {
-    name: "HealPoint Demo Hospital 03 (East Care)",
-    address: "303 Healthcare Avenue, Simulation Zone, Ahmedabad",
-    phone: "+91 00000 11003",
-    email: "hospital03@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+  "6a75591239e18c787b99fbfd": {
+    name: "Anand Hospital",
+    email: "anandhospital@gmail.com",
+    slug: "anand-hospital",
+    phone: "+91 79 4000 1001",
+    emergencyPhone: "+91 79 4000 1000",
   },
-  "Sunshine Hospital": {
-    name: "HealPoint Demo Hospital 04 (South Pavilion)",
-    address: "404 Vitality Way, Medical Demo Center, Ahmedabad",
-    phone: "+91 00000 11004",
-    email: "hospital04@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+  "6a75591239e18c787b99fbfa": {
+    name: "Sunshine Hospital",
+    email: "sunshinehospital@gmail.com",
+    slug: "sunshine-hospital",
+    phone: "+91 79 7000 4001",
+    emergencyPhone: "+91 79 7000 4000",
   },
-  "Sterling Hospital": {
-    name: "HealPoint Demo Hospital 05 (West Wing)",
-    address: "505 Discovery Drive, Demo Wellness Park, Ahmedabad",
-    phone: "+91 00000 11005",
-    email: "hospital05@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+  "6a75591239e18c787b99fbfb": {
+    name: "Sterling Hospital",
+    email: "sterlinghospital@gmail.com",
+    slug: "sterling-hospital",
+    phone: "+91 79 6000 3001",
+    emergencyPhone: "+91 79 6000 3000",
   },
-  "Metro Hospital": {
-    name: "HealPoint Demo Hospital 06 (Metro Clinical)",
-    address: "606 Metropolitan Blvd, Educational Complex, Ahmedabad",
-    phone: "+91 00000 11006",
-    email: "hospital06@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+  "6a75591239e18c787b99fbfc": {
+    name: "Metro Hospital",
+    email: "metrohospital@gmail.com",
+    slug: "metro-hospital",
+    phone: "+91 79 8000 5001",
+    emergencyPhone: "+91 79 8000 5000",
   },
-  "CarePlus Hospital": {
-    name: "HealPoint Demo Hospital 07 (Care Institute)",
-    address: "707 University Enclave, Simulation Medical City, Ahmedabad",
-    phone: "+91 00000 11007",
-    email: "hospital07@demo.healpoint.example.com",
-    emergencyPhone: "+91 00000 99999",
+  "6a7722f8f0ec0cd3b9e075fa": {
+    name: "CarePlus Hospital",
+    email: "careplushospital@gmail.com",
+    slug: "careplus-hospital",
+    phone: "+91 79 9100 7001",
+    emergencyPhone: "+91 79 9100 7000",
   },
+};
+
+// Previously swapped/invented names that must be restored cleanly without overwriting authentic edits
+const LEGACY_CORRUPTED_NAMES = new Set([
+  "Anand City Hospital",
+  "Silverline Multispeciality Hospital",
+  "Apex Memorial Healthcare Institute",
+  "Sunshine Care Hospital",
+  "Sterling Heights Medical Center",
+  "Metro Life Health Institute",
+  "Unity Care Specialty Hospital",
+]);
+
+const isDemoOrCorruptedHospitalName = (name) => {
+  const n = String(name || "").trim();
+  if (!n) return true;
+  if (/demo\s*hospital/i.test(n) || /\(Central Campus\)/i.test(n)) return true;
+  return LEGACY_CORRUPTED_NAMES.has(n);
+};
+
+const isDummyPhone = (phone) => {
+  const p = String(phone || "").trim();
+  if (!p) return true;
+  return /^\+?91[\s-]?0{4,}/.test(p) || /^0{5,}/.test(p);
+};
+
+const isDummyEmail = (email) => {
+  const e = String(email || "").trim().toLowerCase();
+  if (!e) return true;
+  return /demo\.healpoint\.example\.com$|^hospital\d+@|@.*\.demo$/i.test(e) || /example\.com$/i.test(e);
 };
 
 const sanitizeDemoData = async (conn) => {
   try {
-    if (process.env.DEMO_MODE === "false") return;
     const hospitalsCol = conn.collection("hospitals");
-    const nonDemoCount = await hospitalsCol.countDocuments({ isDemo: { $ne: true } }).catch(() => 0);
-    if (nonDemoCount > 0) {
-      console.log(`[Demo Sanitization] Anonymizing ${nonDemoCount} hospital records...`);
-      const hospitals = await hospitalsCol.find({}).toArray();
-      for (const h of hospitals) {
-        const mapping = HOSPITAL_MAP[h.name] || {
-          name: `HealPoint Demo Hospital (${h.name})`,
-          address: "100 Educational Simulation Avenue, Ahmedabad",
-          phone: "+91 00000 11000",
-          email: "hospital@demo.healpoint.example.com",
-          emergencyPhone: "+91 00000 99999",
-        };
-        await hospitalsCol.updateOne(
-          { _id: h._id },
-          {
-            $set: {
-              name: mapping.name,
-              address: mapping.address,
-              phone: mapping.phone,
-              email: mapping.email,
-              emergencyPhone: mapping.emergencyPhone,
-              website: "https://demo.healpoint.example.com",
-              isDemo: true,
-              isSimulation: true,
-            },
-          }
-        );
+    const doctorsCol = conn.collection("doctors");
+    const apptCol = conn.collection("appointments");
+    const usersCol = conn.collection("users");
+
+    // Repair only genuinely demo-labeled or corrupted core hospitals without touching valid edits or custom hospitals
+    for (const [idStr, meta] of Object.entries(AUTHENTIC_HOSPITAL_MAP)) {
+      let oid;
+      try {
+        oid = new mongoose.Types.ObjectId(idStr);
+      } catch {
+        continue;
+      }
+      const existing = await hospitalsCol.findOne({ _id: oid });
+      if (!existing) continue;
+
+      const updates = {};
+      if (isDemoOrCorruptedHospitalName(existing.name)) {
+        updates.name = meta.name;
+        updates.slug = meta.slug;
+      }
+      const cleanReception =
+        !isDummyPhone(existing.contact?.reception)
+          ? existing.contact.reception
+          : !isDummyPhone(existing.phone)
+          ? existing.phone
+          : meta.phone;
+      const cleanEmergency =
+        !isDummyPhone(existing.contact?.emergency)
+          ? existing.contact.emergency
+          : !isDummyPhone(existing.emergencyPhone)
+          ? existing.emergencyPhone
+          : meta.emergencyPhone;
+
+      if (isDummyPhone(existing.phone)) {
+        updates.phone = cleanReception;
+      }
+      if (isDummyPhone(existing.emergencyPhone)) {
+        updates.emergencyPhone = cleanEmergency;
+      }
+      if (isDummyPhone(existing.contact?.phone)) {
+        updates["contact.phone"] = cleanReception;
+      }
+      if (isDummyPhone(existing.contact?.reception)) {
+        updates["contact.reception"] = cleanReception;
+      }
+      if (isDummyPhone(existing.contact?.emergency)) {
+        updates["contact.emergency"] = cleanEmergency;
+      }
+      const cleanEmail = !isDummyEmail(existing.contact?.email)
+        ? existing.contact.email
+        : !isDummyEmail(existing.email)
+        ? existing.email
+        : meta.email;
+      if (isDummyEmail(existing.email)) {
+        updates.email = cleanEmail;
+      }
+      if (isDummyEmail(existing.contact?.email)) {
+        updates["contact.email"] = cleanEmail;
+      }
+      if (existing.isDemo === true) {
+        updates.isDemo = false;
       }
 
-      // Update doctors
-      const doctorsCol = conn.collection("doctors");
-      const doctors = await doctorsCol.find({}).toArray();
-      let docIdx = 1;
-      for (const d of doctors) {
-        const demoPhone = `+91 00000 ${String(12000 + docIdx).padStart(5, "0")}`;
-        const newHospitalName = HOSPITAL_MAP[d.hospitalName]?.name || d.hospitalName;
-        await doctorsCol.updateOne(
-          { _id: d._id },
-          {
-            $set: {
-              phone: demoPhone,
-              hospitalName: newHospitalName,
-              isDemo: true,
-              isSimulation: true,
-            },
-          }
-        );
-        docIdx++;
+      if (Object.keys(updates).length > 0) {
+        await hospitalsCol.updateOne({ _id: oid }, { $set: updates });
       }
 
-      // Update appointments
-      const apptCol = conn.collection("appointments");
-      for (const [oldName, map] of Object.entries(HOSPITAL_MAP)) {
-        await apptCol.updateMany(
-          { hospitalName: oldName },
-          { $set: { hospitalName: map.name, isDemo: true, isSimulation: true } }
-        );
-      }
-      await apptCol.updateMany({}, { $set: { isDemo: true, isSimulation: true } });
+      const authoritativeName = updates.name || existing.name || meta.name;
+      const staleNameFilter = {
+        hospitalId: oid,
+        $or: [
+          { hospitalName: { $exists: false } },
+          { hospitalName: "" },
+          { hospitalName: null },
+          { hospitalName: /demo\s*hospital/i },
+          { hospitalName: { $in: Array.from(LEGACY_CORRUPTED_NAMES) } },
+        ],
+      };
+      await doctorsCol.updateMany(staleNameFilter, { $set: { hospitalName: authoritativeName, isDemo: false } });
+      await apptCol.updateMany(staleNameFilter, { $set: { hospitalName: authoritativeName } });
+      await usersCol.updateMany(staleNameFilter, { $set: { hospitalName: authoritativeName } });
+    }
 
-      // Update users
-      await conn.collection("users").updateMany({}, { $set: { isDemo: true, isSimulation: true } });
-      await conn.collection("reviews").updateMany({}, { $set: { isDemo: true, isSimulation: true } }).catch(() => {});
-      await conn.collection("subscriptions").updateMany({}, { $set: { isDemo: true, isSimulation: true } }).catch(() => {});
-      console.log("[Demo Sanitization] Done! All records in database marked as demo/simulation.");
+    // Strip any accidental "HealPoint Demo Hospital" prefix from other hospital records without overwriting custom names
+    const residualDemo = await hospitalsCol.find({ name: /HealPoint Demo Hospital/i }).toArray();
+    for (const h of residualDemo) {
+      const cleaned = String(h.name)
+        .replace(/^HealPoint Demo Hospital\s*\d*\s*/i, "")
+        .replace(/^\((.*)\)$/, "$1")
+        .trim();
+      if (cleaned) {
+        await hospitalsCol.updateOne({ _id: h._id }, { $set: { name: cleaned, isDemo: false } });
+      }
     }
   } catch (err) {
-    console.warn("[Demo Sanitization Notice]:", err.message);
+    console.warn("[Hospital Normalization Notice]:", err.message);
   }
 };
 
@@ -172,6 +229,7 @@ const connectDB = async () => {
       } catch (err) {
         console.warn("Index sanitization notice:", err.message);
       }
+      cachedPromise = null;
       return m;
     })
     .catch((err) => {

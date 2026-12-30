@@ -62,3 +62,4 @@ assert.strictEqual(formatDDMMYYYY(''), '-');
 console.log('✓ formatDDMMYYYY safely handles Date, string, object, and null/undefined without throwing dateObj.getDate error');
 
 console.log('ALL TESTS PASSED SUCCESSFULLY! ✓');
+

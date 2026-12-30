@@ -272,8 +272,12 @@ export default function StaffRoster() {
                 style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #CBD5E1", fontSize: "14px" }}
               />
             </div>
-            <button onClick={fetchData} style={{ background: "#F1F5F9", border: "1px solid #CBD5E1", borderRadius: "8px", padding: "8px 12px", cursor: "pointer", color: "#475569" }}>
-              <FaSyncAlt /> Refresh
+            <button
+              onClick={fetchData}
+              disabled={loading}
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#F1F5F9", border: "1px solid #CBD5E1", borderRadius: "8px", padding: "8px 12px", cursor: loading ? "not-allowed" : "pointer", color: "#475569", opacity: loading ? 0.65 : 1 }}
+            >
+              <FaSyncAlt className={loading ? "hp-spin" : ""} /> {loading ? "Refreshing..." : "Refresh"}
             </button>
           </div>
 

@@ -23,7 +23,7 @@ export default function DataImportExport() {
   const fetchHistory = async () => {
     try {
       setHistoryLoading(true);
-      const res = await api.get("/import-export/history");
+      const res = await api.get("/api/v1/import-export/history");
       if (res.data?.success) {
         setHistory(res.data.history || []);
       }
@@ -40,7 +40,7 @@ export default function DataImportExport() {
 
   const handleDownloadTemplate = async () => {
     try {
-      const res = await api.get(`/import-export/template?entityType=${entityType}`, {
+      const res = await api.get(`/api/v1/import-export/template?entityType=${entityType}`, {
         responseType: "blob",
       });
       const blob = new Blob([res.data], { type: "text/csv" });
@@ -89,7 +89,7 @@ export default function DataImportExport() {
     if (parsedRows.length === 0) return;
     try {
       setLoading(true);
-      const res = await api.post("/import-export/execute", {
+      const res = await api.post("/api/v1/import-export/execute", {
         entityType,
         records: parsedRows,
         fileName: `${entityType}_batch_upload.csv`,
@@ -111,7 +111,7 @@ export default function DataImportExport() {
   const handleRollback = async (importId) => {
     if (!window.confirm("Are you sure you want to rollback this import and remove all imported records?")) return;
     try {
-      const res = await api.post(`/import-export/rollback/${importId}`);
+      const res = await api.post(`/api/v1/import-export/rollback/${importId}`);
       if (res.data?.success) {
         toast.success(res.data.message || "Rollback completed");
         fetchHistory();

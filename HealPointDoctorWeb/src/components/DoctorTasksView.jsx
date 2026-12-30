@@ -23,7 +23,7 @@ export default function DoctorTasksView({ doctor }) {
       const params = new URLSearchParams();
       if (statusFilter !== "all") params.set("status", statusFilter);
 
-      const res = await api.get(`/tasks?${params.toString()}`);
+      const res = await api.get(`/api/v1/tasks?${params.toString()}`);
       if (res.data?.success) {
         setTasks(res.data.tasks || []);
       }
@@ -40,7 +40,7 @@ export default function DoctorTasksView({ doctor }) {
 
   const handleUpdateStatus = async (taskId, newStatus) => {
     try {
-      const res = await api.patch(`/tasks/${taskId}/status`, { status: newStatus });
+      const res = await api.patch(`/api/v1/tasks/${taskId}/status`, { status: newStatus });
       if (res.data?.success) {
         toast.success(`Task status updated to ${newStatus}`);
         fetchTasks();
@@ -54,7 +54,7 @@ export default function DoctorTasksView({ doctor }) {
     e.preventDefault();
     if (!commentText.trim() || !selectedTask) return;
     try {
-      const res = await api.post(`/tasks/${selectedTask._id}/comments`, {
+      const res = await api.post(`/api/v1/tasks/${selectedTask._id}/comments`, {
         text: commentText,
       });
       if (res.data?.success) {

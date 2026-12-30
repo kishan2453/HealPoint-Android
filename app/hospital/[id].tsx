@@ -31,6 +31,10 @@ import {
 } from "@/constants/theme";
 import { useHospitalComparison } from "@/hooks/use-hospital-comparison";
 import { useUserLocation } from "@/hooks/use-user-location";
+import {
+  hospitalEmailAddress,
+  hospitalPhoneNumber,
+} from "@/lib/doctor";
 import { formatDoctorName, formatINR, formatISODate } from "@/lib/format";
 import { getDoctorImage } from "@/lib/image";
 import { toErrorMessage } from "@/services/api";
@@ -89,17 +93,17 @@ export default function HospitalDetailScreen() {
 
   const address = useMemo(() => {
     return [
-      hospital?.location?.address,
+      hospital?.location?.address || hospital?.address,
       hospital?.location?.city,
       hospital?.location?.state,
       hospital?.location?.pincode,
     ]
       .filter(Boolean)
       .join(", ");
-  }, [hospital?.location]);
+  }, [hospital?.location, hospital?.address]);
 
-  const phone =
-    hospital?.contact?.reception || hospital?.contact?.emergency || "";
+  const phone = hospitalPhoneNumber(hospital);
+  const hospitalEmail = hospitalEmailAddress(hospital);
 
   const doctors = useMemo(() => hospital?.doctors || [], [hospital?.doctors]);
   const gallery = useMemo(
@@ -186,8 +190,8 @@ export default function HospitalDetailScreen() {
   };
 
   const handleEmail = () => {
-    if (!hospital?.contact?.email) return;
-    Linking.openURL(`mailto:${hospital.contact.email}`);
+    if (!hospitalEmail) return;
+    Linking.openURL(`mailto:${hospitalEmail}`);
   };
 
   const handleWebsite = () => {
@@ -350,6 +354,24 @@ export default function HospitalDetailScreen() {
                 {distanceStr
                   ? `Current Location • ${distanceStr} away`
                   : address}
+              </Text>
+              <Ionicons name="chevron-forward" size={13} color="#64748B" />
+            </Pressable>
+          ) : null}
+
+          {phone ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Call hospital reception ${phone}`}
+              onPress={handleCall}
+              style={({ pressed }) => [
+                styles.hospitalLocationRow,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="call" size={15} color="#2563EB" />
+              <Text style={styles.hospitalLocationText} numberOfLines={1}>
+                {phone}
               </Text>
               <Ionicons name="chevron-forward" size={13} color="#64748B" />
             </Pressable>
@@ -671,16 +693,14 @@ export default function HospitalDetailScreen() {
                   </View>
                 </View>
               ) : null}
-              {hospital.contact?.email ? (
+              {hospitalEmail ? (
                 <View style={styles.contactRow}>
                   <View style={styles.contactIconWrap}>
                     <Ionicons name="mail" size={18} color="#2563EB" />
                   </View>
                   <View style={styles.contactTextWrap}>
                     <Text style={styles.contactLabel}>Official Email</Text>
-                    <Text style={styles.bodyText}>
-                      {hospital.contact.email}
-                    </Text>
+                    <Text style={styles.bodyText}>{hospitalEmail}</Text>
                   </View>
                 </View>
               ) : null}

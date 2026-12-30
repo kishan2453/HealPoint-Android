@@ -7,8 +7,9 @@ export default defineConfig({
     port: 5175,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: 'https://heal-point-backend.vercel.app',
         changeOrigin: true,
+        secure: true,
       },
     },
   },

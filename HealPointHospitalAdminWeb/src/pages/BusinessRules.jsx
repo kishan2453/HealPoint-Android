@@ -24,7 +24,7 @@ export default function BusinessRules() {
   const fetchRules = async () => {
     try {
       setLoading(true);
-      const res = await api.get("/business-rules");
+      const res = await api.get("/api/v1/business-rules");
       if (res.data?.success) {
         setRules(res.data.rules || []);
       }
@@ -41,7 +41,7 @@ export default function BusinessRules() {
 
   const handleToggle = async (id) => {
     try {
-      const res = await api.patch(`/business-rules/${id}/toggle`);
+      const res = await api.patch(`/api/v1/business-rules/${id}/toggle`);
       if (res.data?.success) {
         toast.success("Rule status updated");
         fetchRules();
@@ -60,7 +60,7 @@ export default function BusinessRules() {
   const handleSaveConfig = async (e) => {
     e.preventDefault();
     try {
-      const res = await api.put(`/business-rules/${editingRule._id}`, {
+      const res = await api.put(`/api/v1/business-rules/${editingRule._id}`, {
         config: configValues,
         changeReason,
       });
@@ -77,7 +77,7 @@ export default function BusinessRules() {
   const handleRollback = async (ruleId, targetVersion) => {
     if (!window.confirm(`Roll back configuration to version ${targetVersion}?`)) return;
     try {
-      const res = await api.post(`/business-rules/${ruleId}/rollback`, { targetVersion });
+      const res = await api.post(`/api/v1/business-rules/${ruleId}/rollback`, { targetVersion });
       if (res.data?.success) {
         toast.success(`Rolled back to version ${targetVersion}`);
         setSelectedRuleHistory(null);

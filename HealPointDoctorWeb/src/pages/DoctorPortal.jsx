@@ -206,8 +206,8 @@ const printPrescriptionSlip = (rx) => {
         <div>
           <div class="brand">HealPoint</div>
           <div class="brand-sub">Healthcare & Clinical Services</div>
-          <div style="font-size:12px;color:#475569;margin-top:6px;">${doc.hospitalName || "HealPoint Partner Hospital"}</div>
-          <div style="font-size:11px;color:#64748b;">${doc.hospitalAddress || doc.hospitalCity || ""}</div>
+          <div style="font-size:12px;color:#475569;margin-top:6px;">${doc.hospitalId?.name || doc.hospitalName || "HealPoint Partner Hospital"}</div>
+          <div style="font-size:11px;color:#64748b;">${doc.hospitalAddress || doc.hospitalId?.location?.address || doc.hospitalCity || ""}${(doc.hospitalId?.phone || doc.hospitalPhone) ? ` · Tel: ${doc.hospitalId?.phone || doc.hospitalPhone}` : ""}</div>
         </div>
         <div class="doc-info">
           <div class="doc-name">${doc.name || "Doctor"}</div>
@@ -444,6 +444,7 @@ const statusLabel = {
   confirmed: "Confirmed",
   completed: "Completed",
   cancel: "Cancelled",
+  rejected: "Rejected",
   rescheduled: "Rescheduled",
   missed: "Missed",
 };
@@ -579,9 +580,10 @@ export default function DoctorPortal() {
   const location = useLocation();
   const navigate = useNavigate();
   const params = useParams();
-  const stored = JSON.parse(localStorage.getItem("doctorApp") || "null");
+  const stored = JSON.parse(sessionStorage.getItem("doctorApp") || localStorage.getItem("doctorApp") || "null");
   const doctorId = stored?.doctor?._id;
   const [panel, setPanel] = useState(emptyPanel);
+  const [panelLoaded, setPanelLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -655,7 +657,10 @@ export default function DoctorPortal() {
   const subRouteId = pathSegments[1] || "";
   const selectedPatientId = activeView === "patients" ? subRouteId : null;
   const selectedAppointmentId =
-    params.id || (activeView === "appointments" ? subRouteId : null);
+    params.id ||
+    (["appointments", "today", "upcoming", "pending", "confirmed", "completed", "cancelled"].includes(activeView)
+      ? subRouteId
+      : null);
 
   const loadPanel = async () => {
     if (!doctorId) {
@@ -665,12 +670,27 @@ export default function DoctorPortal() {
     setError("");
     try {
       const res = await api.get(`/api/v1/doctor/panel/${doctorId}`);
-      setPanel(res.data || emptyPanel);
-      const current = JSON.parse(localStorage.getItem("doctorApp") || "null");
-      localStorage.setItem(
-        "doctorApp",
-        JSON.stringify({ ...current, doctor: res.data.doctor }),
-      );
+      const payload = res.data || emptyPanel;
+      setPanel(payload);
+      setPanelLoaded(true);
+      try {
+        const current = JSON.parse(sessionStorage.getItem("doctorApp") || localStorage.getItem("doctorApp") || "null");
+        const rawDoc = payload.doctor || {};
+        const compactDoc = {
+          ...rawDoc,
+          image: typeof rawDoc.image === "string" && rawDoc.image.startsWith("data:") && rawDoc.image.length > 8192 ? "" : rawDoc.image,
+          hdProfilePicture: typeof rawDoc.hdProfilePicture === "string" && rawDoc.hdProfilePicture.startsWith("data:") && rawDoc.hdProfilePicture.length > 8192 ? "" : rawDoc.hdProfilePicture,
+          coverBanner: typeof rawDoc.coverBanner === "string" && rawDoc.coverBanner.startsWith("data:") && rawDoc.coverBanner.length > 8192 ? "" : rawDoc.coverBanner,
+          documents: undefined,
+        };
+        const nextSession = JSON.stringify({ ...current, doctor: compactDoc });
+        localStorage.setItem("doctorApp", nextSession);
+        if (sessionStorage.getItem("doctorApp")) {
+          sessionStorage.setItem("doctorApp", nextSession);
+        }
+      } catch {
+        // Never fail dashboard render if browser storage quota is exceeded
+      }
     } catch (err) {
       const message =
         err.response?.data?.message || "Unable to load doctor portal";
@@ -718,7 +738,7 @@ export default function DoctorPortal() {
 
     // Fetch existing active hospital emergencies for doctor view
     api
-      .get("/emergency/hospital?status=active&limit=5")
+      .get("/api/v1/emergency/hospital?status=active&limit=5")
       .then((res) => {
         if (res.data?.success && Array.isArray(res.data.data)) {
           setActiveEmergencyAlerts(res.data.data);
@@ -768,8 +788,25 @@ export default function DoctorPortal() {
       },
     });
 
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        triggerDebouncedRefresh();
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadPanel();
+        fetchUnreadCount();
+      }
+    }, 20000);
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      clearInterval(pollInterval);
       unsubscribe();
     };
   }, [doctorId]);
@@ -1525,9 +1562,34 @@ export default function DoctorPortal() {
           </div>
         </header>
 
-        {error && <div className="dp-alert">{error}</div>}
+        {error && (
+          <div className="dp-alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+            <span>{error}</span>
+            <div style={{ display: "flex", gap: "8px" }}>
+              <button type="button" className="dp-btn dp-btn-outline dp-btn-sm" onClick={handleRefreshDashboard}>
+                Retry
+              </button>
+              <button type="button" className="dp-btn dp-btn-outline dp-btn-sm" onClick={handleLogout}>
+                Re-login
+              </button>
+            </div>
+          </div>
+        )}
 
-        {activeView === "dashboard" && (
+        {activeView === "dashboard" && error && !panelLoaded ? (
+          <div className="dp-panel" style={{ textAlign: "center", padding: "40px 24px" }}>
+            <h3 style={{ margin: "0 0 8px", color: "#0f172a" }}>Unable to load Doctor Workspace</h3>
+            <p style={{ color: "#64748b", margin: "0 0 18px" }}>{error}</p>
+            <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+              <button type="button" className="dp-btn dp-btn-primary" onClick={handleRefreshDashboard}>
+                Retry Loading
+              </button>
+              <button type="button" className="dp-btn dp-btn-outline" onClick={handleLogout}>
+                Sign Out & Re-login
+              </button>
+            </div>
+          </div>
+        ) : activeView === "dashboard" && (
           <DashboardView
             dashboard={dashboard}
             appointments={allAppointments}
@@ -1539,7 +1601,7 @@ export default function DoctorPortal() {
             navigate={navigate}
           />
         )}
-        {["today", "upcoming", "pending", "completed", "cancelled", "appointments"].includes(
+        {["today", "upcoming", "pending", "confirmed", "completed", "cancelled", "appointments"].includes(
           activeView,
         ) &&
           !selectedAppointmentId && (
@@ -1548,16 +1610,17 @@ export default function DoctorPortal() {
               view={activeView === "appointments" ? "all" : activeView}
               title={
                 activeView === "appointments"
-                  ? "Appointments Command Center"
+                  ? "Appointments"
                   : menuItems.find(([key]) => key === activeView)?.[1] ||
                     "Appointments"
               }
               doctorId={doctorId}
               doctor={doctor}
-              fallbackAppointments={getAppointmentsForView(
-                activeView,
-                dashboard,
-              )}
+              fallbackAppointments={
+                allAppointments.length > 0
+                  ? allAppointments
+                  : getAppointmentsForView(activeView, dashboard)
+              }
               saving={saving}
               onStatus={openStatusModal}
               onReschedule={openRescheduleModal}
@@ -1577,7 +1640,7 @@ export default function DoctorPortal() {
             onRefresh={loadPanel}
           />
         )}
-        {activeView === "appointments" && selectedAppointmentId && (
+        {["appointments", "today", "upcoming", "pending", "confirmed", "completed", "cancelled"].includes(activeView) && selectedAppointmentId && (
           <AppointmentDetailsView
             appointment={appointmentById}
             appointmentId={selectedAppointmentId}
@@ -1855,7 +1918,7 @@ export default function DoctorPortal() {
                   </label>
                   <input
                     type="date"
-                    min={new Date().toISOString().split("T")[0]}
+                    min={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date())}
                     className="dp-filter-date-input"
                     style={{ width: "100%" }}
                     onChange={(e) =>
@@ -2086,37 +2149,53 @@ function getAppointmentsForView(view, dashboard) {
 
 function parseSlotDate(slotDate) {
   if (!slotDate) return null;
-  if (slotDate instanceof Date) return isNaN(slotDate.getTime()) ? null : slotDate;
-  const s = String(slotDate).trim();
+  if (slotDate instanceof Date) {
+    if (isNaN(slotDate.getTime())) return null;
+    const d = new Date(slotDate.getFullYear(), slotDate.getMonth(), slotDate.getDate());
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  const s = String(slotDate).trim().split("T")[0];
   const parts = s.split(/[-/]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) {
-      // YYYY-MM-DD
       const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
       d.setHours(0, 0, 0, 0);
       return isNaN(d.getTime()) ? null : d;
-    } else {
-      // DD-MM-YYYY
-      const d = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
-      d.setHours(0, 0, 0, 0);
-      return isNaN(d.getTime()) ? null : d;
     }
+    const d = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+    d.setHours(0, 0, 0, 0);
+    return isNaN(d.getTime()) ? null : d;
   }
   const d = new Date(s);
+  if (isNaN(d.getTime())) return null;
   d.setHours(0, 0, 0, 0);
-  return isNaN(d.getTime()) ? null : d;
+  return d;
+}
+
+function getISTTodayDate(now = new Date()) {
+  try {
+    const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+    const [y, m, d] = iso.split("-").map(Number);
+    if (y && m && d) {
+      return new Date(y, m - 1, d, 0, 0, 0, 0);
+    }
+  } catch {}
+  const fallback = new Date(now);
+  fallback.setHours(0, 0, 0, 0);
+  return fallback;
 }
 
 function classifyAppointment(apt, now = new Date()) {
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const aptDate = parseSlotDate(apt.slotDate);
-  
-  const status = (apt.status || "").toLowerCase();
-  const isCancelled = ["cancel", "cancelled", "missed"].includes(status);
+  const today = getISTTodayDate(now);
+  const aptDate = parseSlotDate(apt?.slotDate);
+
+  const status = String(apt?.status || "pending").trim().toLowerCase();
+  const isCancelled = ["cancel", "cancelled", "missed", "rejected"].includes(status);
   const isCompleted = status === "completed";
   const isPending = status === "pending";
-  const isConfirmed = status === "confirmed";
+  const isConfirmed = status === "confirmed" || status === "rescheduled";
+  const isRescheduled = status === "rescheduled";
 
   let dateCategory = "unknown";
   if (aptDate) {
@@ -2124,15 +2203,12 @@ function classifyAppointment(apt, now = new Date()) {
     if (diff === 0) dateCategory = "today";
     else if (diff > 0) dateCategory = "upcoming";
     else dateCategory = "past";
-  } else if (apt.isToday) {
+  } else if (apt?.isToday) {
     dateCategory = "today";
   }
 
-  // Today matches strictly when appointment date is current calendar date
   const isTodayMatch = dateCategory === "today";
-  
-  // Upcoming matches future date AND active booking (or pending/confirmed with future date)
-  const isUpcomingMatch = dateCategory === "upcoming" && (isPending || isConfirmed || !isCancelled);
+  const isUpcomingMatch = dateCategory === "upcoming" && !isCancelled && !isCompleted;
 
   return {
     aptDate,
@@ -2143,6 +2219,7 @@ function classifyAppointment(apt, now = new Date()) {
     isCancelled,
     isPending,
     isConfirmed,
+    isRescheduled,
   };
 }
 
@@ -2159,10 +2236,9 @@ function DashboardView({
   const totals = dashboard.totals || {};
   const notifications = (dashboard.notifications || []).slice(0, 5);
 
-  const todayDate = new Date();
-  const weekday = dateToWeekday(
-    `${String(todayDate.getDate()).padStart(2, "0")}-${String(todayDate.getMonth() + 1).padStart(2, "0")}-${todayDate.getFullYear()}`
-  );
+  const todayDate = getISTTodayDate(new Date());
+  const todayStr = `${String(todayDate.getDate()).padStart(2, "0")}-${String(todayDate.getMonth() + 1).padStart(2, "0")}-${todayDate.getFullYear()}`;
+  const weekday = dateToWeekday(todayStr);
   const daySchedule = (doctor.weeklySchedule || []).find(
     (item) => String(item.day).toLowerCase() === weekday.toLowerCase()
   );
@@ -2170,22 +2246,25 @@ function DashboardView({
     ? `${daySchedule.startTime || "09:00 AM"} - ${daySchedule.endTime || "05:00 PM"}`
     : doctor.availabilitySchedule || "09:00 AM - 05:00 PM";
 
-  // Strict date classification for appointments
+  // Strict IST date classification for appointments
   const todayAppts = useMemo(() => {
     return appointments.filter((a) => classifyAppointment(a, todayDate).isTodayMatch);
-  }, [appointments]);
+  }, [appointments, todayStr]);
 
   const upcomingAppts = useMemo(() => {
     return appointments.filter((a) => classifyAppointment(a, todayDate).isUpcomingMatch);
-  }, [appointments]);
+  }, [appointments, todayStr]);
 
   const weekly = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date();
+    const date = new Date(todayDate);
     date.setDate(date.getDate() - 6 + index);
-    const key = `${String(date.getDate()).padStart(2, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${date.getFullYear()}`;
+    date.setHours(0, 0, 0, 0);
     return {
       label: date.toLocaleDateString("en-IN", { weekday: "short" }),
-      value: appointments.filter((item) => item.slotDate === key).length,
+      value: appointments.filter((item) => {
+        const parsed = parseSlotDate(item.slotDate);
+        return parsed ? parsed.getTime() === date.getTime() : false;
+      }).length,
     };
   });
 
@@ -2204,9 +2283,17 @@ function DashboardView({
     return [...map.values()].slice(0, 5);
   }, [appointments]);
 
-  // Real clinical metrics
-  const completedCount = appointments.filter((a) => classifyAppointment(a, todayDate).isCompleted).length;
-  const pendingCount = appointments.filter((a) => classifyAppointment(a, todayDate).isPending).length;
+  // Real clinical metrics (always consistent with AppointmentsView & backend totals)
+  const completedCount = appointments.length > 0
+    ? appointments.filter((a) => classifyAppointment(a, todayDate).isCompleted).length
+    : (totals.completed || 0);
+  const pendingCount = appointments.length > 0
+    ? appointments.filter((a) => classifyAppointment(a, todayDate).isPending).length
+    : (totals.pending || 0);
+  const confirmedCount = appointments.length > 0
+    ? appointments.filter((a) => classifyAppointment(a, todayDate).isConfirmed).length
+    : (totals.confirmed || 0);
+  const todayCountDisplay = appointments.length > 0 ? todayAppts.length : (totals.today || 0);
   const totalCount = appointments.length || 1;
   const completionRate = Math.round((completedCount / totalCount) * 100);
   const videoConsults = appointments.filter((a) => a.consultationType === "video").length;
@@ -2230,15 +2317,15 @@ function DashboardView({
             <FaArrowRight className="dp-kpi-arrow" />
           </div>
           <div>
-            <div className="dp-kpi-value">{todayAppts.length}</div>
+            <div className="dp-kpi-value">{todayCountDisplay}</div>
             <div className="dp-kpi-label">Today's Appointments</div>
-            <div className="dp-kpi-sub">Visits scheduled for today</div>
+            <div className="dp-kpi-sub">{confirmedCount} confirmed overall</div>
           </div>
         </article>
 
         <article
           className="dp-kpi-card dp-kpi-pending"
-          onClick={() => navigate("/appointments?search=pending")}
+          onClick={() => navigate("/pending")}
           title="View pending appointment requests"
           role="button"
           tabIndex={0}
@@ -2258,7 +2345,7 @@ function DashboardView({
 
         <article
           className="dp-kpi-card dp-kpi-completed"
-          onClick={() => navigate("/appointments?search=completed")}
+          onClick={() => navigate("/completed")}
           title="View concluded appointments"
           role="button"
           tabIndex={0}
@@ -2667,7 +2754,7 @@ function MiniChart({ data, money = false }) {
 
 function AppointmentsView({
   view = "all",
-  title = "Appointments Command Center",
+  title = "Appointments",
   doctorId,
   doctor = {},
   fallbackAppointments = [],
@@ -2679,92 +2766,93 @@ function AppointmentsView({
 }) {
   const [activeTab, setActiveTab] = useState(view);
   const [search, setSearch] = useState(initialSearch);
+  const [consultationType, setConsultationType] = useState("all");
+  const [paymentStatus, setPaymentStatus] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [selectedDate, setSelectedDate] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSizeOption, setPageSizeOption] = useState("20");
+  const [loadingList, setLoadingList] = useState(false);
+  const [fetchedFromApi, setFetchedFromApi] = useState(false);
+  const [masterAppointments, setMasterAppointments] = useState([]);
+  const fetchingRef = useRef(false);
 
   useEffect(() => {
     setActiveTab(view);
+    setPage(1);
   }, [view]);
 
   useEffect(() => {
     if (initialSearch !== undefined) {
       setSearch(initialSearch);
+      setPage(1);
     }
   }, [initialSearch]);
 
-  const [consultationType, setConsultationType] = useState("all");
-  const [paymentStatus, setPaymentStatus] = useState("all");
-  const [selectedDate, setSelectedDate] = useState("");
-  const [page, setPage] = useState(1);
-  const pageSize = 10;
-  const [loadingList, setLoadingList] = useState(false);
-  const [masterAppointments, setMasterAppointments] = useState([]);
-
   const fetchAppointments = async () => {
-    if (!doctorId) return false;
+    if (!doctorId || fetchingRef.current) return false;
+    fetchingRef.current = true;
     setLoadingList(true);
     try {
       const res = await api.get(`/api/v1/doctor/panel/${doctorId}/appointments`);
       if (res.data?.success || Array.isArray(res.data?.appointments)) {
-        const list = res.data.appointments || [];
-        setMasterAppointments(list.length > 0 ? list : fallbackAppointments);
+        const list = Array.isArray(res.data?.appointments) ? res.data.appointments : [];
+        setMasterAppointments(list);
+        setFetchedFromApi(true);
         return true;
       }
       return false;
     } catch (err) {
       console.warn("Appointments list API error, using fallback dataset", err);
-      if (fallbackAppointments.length > 0 && masterAppointments.length === 0) {
+      if (fallbackAppointments.length > 0 && !fetchedFromApi) {
         setMasterAppointments(fallbackAppointments);
       }
       toast.error(err.response?.data?.message || "Failed to load live appointments from server");
       return false;
     } finally {
+      fetchingRef.current = false;
       setLoadingList(false);
     }
   };
 
   useEffect(() => {
     fetchAppointments();
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        fetchAppointments();
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchAppointments();
+      }
+    }, 20000);
+    return () => {
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      clearInterval(pollInterval);
+    };
   }, [doctorId]);
 
+  const fallbackSig = useMemo(
+    () => (fallbackAppointments || []).map((a) => `${a._id}:${a.status}:${a.paymentStatus}:${a.slotDate}:${a.slotTime}`).join("|"),
+    [fallbackAppointments]
+  );
+
   useEffect(() => {
-    if (Array.isArray(fallbackAppointments) && fallbackAppointments.length > 0 && masterAppointments.length === 0) {
-      setMasterAppointments(fallbackAppointments);
-    }
-  }, [fallbackAppointments]);
+    if (!fetchedFromApi || !fallbackSig) return;
+    fetchAppointments();
+  }, [fallbackSig]);
 
-  // Compute dynamic tab counts with strict date classification
-  const tabCounts = useMemo(() => {
-    const list = masterAppointments.length > 0 ? masterAppointments : fallbackAppointments;
-    const now = new Date();
-    
-    return {
-      all: list.length,
-      today: list.filter((a) => classifyAppointment(a, now).isTodayMatch).length,
-      upcoming: list.filter((a) => classifyAppointment(a, now).isUpcomingMatch).length,
-      pending: list.filter((a) => classifyAppointment(a, now).isPending).length,
-      completed: list.filter((a) => classifyAppointment(a, now).isCompleted).length,
-      cancelled: list.filter((a) => classifyAppointment(a, now).isCancelled).length,
-    };
-  }, [masterAppointments, fallbackAppointments]);
+  const baseAppointments = useMemo(() => {
+    if (fetchedFromApi) return masterAppointments;
+    return masterAppointments.length > 0 ? masterAppointments : fallbackAppointments;
+  }, [fetchedFromApi, masterAppointments, fallbackAppointments]);
 
-  // Filter visible list based on active tab and filter controls
-  const filteredAppointments = useMemo(() => {
-    let list = masterAppointments.length > 0 ? masterAppointments : fallbackAppointments;
-    const now = new Date();
-
-    // Filter by Active Tab
-    if (activeTab === "today") {
-      list = list.filter((a) => classifyAppointment(a, now).isTodayMatch);
-    } else if (activeTab === "upcoming") {
-      list = list.filter((a) => classifyAppointment(a, now).isUpcomingMatch);
-    } else if (activeTab === "pending") {
-      list = list.filter((a) => classifyAppointment(a, now).isPending);
-    } else if (activeTab === "completed") {
-      list = list.filter((a) => classifyAppointment(a, now).isCompleted);
-    } else if (activeTab === "cancelled") {
-      list = list.filter((a) => classifyAppointment(a, now).isCancelled);
-    }
-
-    // Filter by Search (name, phone, email, ID)
+  const applySharedControls = (items) => {
+    let list = items || [];
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((a) => {
@@ -2775,13 +2863,9 @@ function AppointmentsView({
         return pName.includes(q) || pPhone.includes(q) || pEmail.includes(q) || aptId.includes(q);
       });
     }
-
-    // Filter by Consultation Mode
     if (consultationType !== "all") {
-      list = list.filter((a) => a.consultationType === consultationType);
+      list = list.filter((a) => (a.consultationType || "clinic") === consultationType);
     }
-
-    // Filter by Payment Status
     if (paymentStatus !== "all") {
       list = list.filter((a) => {
         const s = (a.paymentStatus || "").toLowerCase();
@@ -2790,28 +2874,79 @@ function AppointmentsView({
         return s === paymentStatus;
       });
     }
-
-    // Filter by Date
-    if (selectedDate) {
-      const [y, m, d] = selectedDate.split("-");
-      const targetDate = `${d}-${m}-${y}`;
-      list = list.filter((a) => a.slotDate === targetDate || a.slotDate === selectedDate);
+    if (statusFilter !== "all") {
+      list = list.filter((a) => {
+        const st = String(a.status || "").toLowerCase();
+        if (statusFilter === "cancelled") return ["cancel", "cancelled", "missed", "rejected"].includes(st);
+        return st === statusFilter;
+      });
     }
-
+    if (selectedDate) {
+      const targetParsed = parseSlotDate(selectedDate);
+      list = list.filter((a) => {
+        const aptParsed = parseSlotDate(a.slotDate);
+        if (targetParsed && aptParsed) return aptParsed.getTime() === targetParsed.getTime();
+        return a.slotDate === selectedDate;
+      });
+    }
     return list;
-  }, [masterAppointments, fallbackAppointments, activeTab, search, consultationType, paymentStatus, selectedDate]);
+  };
 
-  // Paginated slice
-  const totalPages = Math.ceil(filteredAppointments.length / pageSize) || 1;
+  const filteredBaseForCounts = useMemo(
+    () => applySharedControls(baseAppointments),
+    [baseAppointments, search, consultationType, paymentStatus, statusFilter, selectedDate],
+  );
+
+  const tabCounts = useMemo(() => {
+    const now = new Date();
+    const list = filteredBaseForCounts;
+    return {
+      all: list.length,
+      today: list.filter((a) => classifyAppointment(a, now).isTodayMatch).length,
+      upcoming: list.filter((a) => classifyAppointment(a, now).isUpcomingMatch).length,
+      pending: list.filter((a) => classifyAppointment(a, now).isPending).length,
+      confirmed: list.filter((a) => classifyAppointment(a, now).isConfirmed).length,
+      completed: list.filter((a) => classifyAppointment(a, now).isCompleted).length,
+      cancelled: list.filter((a) => classifyAppointment(a, now).isCancelled).length,
+    };
+  }, [filteredBaseForCounts]);
+
+  const filteredAppointments = useMemo(() => {
+    const now = new Date();
+    const list = filteredBaseForCounts;
+    if (activeTab === "today") return list.filter((a) => classifyAppointment(a, now).isTodayMatch);
+    if (activeTab === "upcoming") return list.filter((a) => classifyAppointment(a, now).isUpcomingMatch);
+    if (activeTab === "pending") return list.filter((a) => classifyAppointment(a, now).isPending);
+    if (activeTab === "confirmed") return list.filter((a) => classifyAppointment(a, now).isConfirmed);
+    if (activeTab === "completed") return list.filter((a) => classifyAppointment(a, now).isCompleted);
+    if (activeTab === "cancelled") return list.filter((a) => classifyAppointment(a, now).isCancelled);
+    return list;
+  }, [filteredBaseForCounts, activeTab]);
+
+  const effectivePageSize =
+    pageSizeOption === "all"
+      ? Math.max(1, filteredAppointments.length)
+      : Number(pageSizeOption) || 20;
+
+  const totalPages = Math.max(1, Math.ceil(filteredAppointments.length / effectivePageSize));
+
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
   const paginatedList = useMemo(() => {
-    const startIndex = (page - 1) * pageSize;
-    return filteredAppointments.slice(startIndex, startIndex + pageSize);
-  }, [filteredAppointments, page, pageSize]);
+    if (pageSizeOption === "all") return filteredAppointments;
+    const startIndex = (page - 1) * effectivePageSize;
+    return filteredAppointments.slice(startIndex, startIndex + effectivePageSize);
+  }, [filteredAppointments, page, effectivePageSize, pageSizeOption]);
 
   const handleClearFilters = () => {
     setSearch("");
     setConsultationType("all");
     setPaymentStatus("all");
+    setStatusFilter("all");
     setSelectedDate("");
     setPage(1);
   };
@@ -2820,19 +2955,38 @@ function AppointmentsView({
     search.trim() ||
     consultationType !== "all" ||
     paymentStatus !== "all" ||
+    statusFilter !== "all" ||
     selectedDate
   );
 
   const reportTitle = appointmentReportTitle(title);
+  const todayISTLabel = new Date().toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    weekday: "long",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 
   return (
-    <Panel
-      title={
-        title === "Appointments Command Center"
-          ? `Appointments Command Center (${tabCounts.all})`
-          : `${title} (${activeTab === "all" ? tabCounts.all : tabCounts[activeTab] || filteredAppointments.length})`
-      }
-      action={
+    <section className="dp-panel" style={{ overflow: "visible" }}>
+      {/* Page Header */}
+      <div className="dp-appt-page-header">
+        <div>
+          <h2 style={{ margin: 0, fontSize: "1.28rem", fontWeight: 850, color: "#0f172a" }}>
+            {title === "Appointments Command Center" ? "Appointments" : title}
+          </h2>
+          <p style={{ margin: "4px 0 0", fontSize: "0.86rem", color: "#64748b" }}>
+            Review scheduled patient visits, teleconsults, payment statuses, and clinical actions.
+          </p>
+          <div className="dp-appt-header-meta">
+            <span className="dp-date-chip">Today: {todayISTLabel}</span>
+            <span className="dp-appt-count-pill">
+              Total in View: {filteredAppointments.length}
+              {filteredAppointments.length !== baseAppointments.length ? ` of ${baseAppointments.length}` : ""}
+            </span>
+          </div>
+        </div>
         <div className="dp-report-toolbar" style={{ margin: 0 }}>
           <button
             type="button"
@@ -2847,7 +3001,7 @@ function AppointmentsView({
             disabled={loadingList}
             title="Refresh appointments"
           >
-            <FaSyncAlt className={loadingList ? "dp-spin" : ""} /> Refresh
+            <FaSyncAlt className={loadingList ? "dp-spin" : ""} /> {loadingList ? "Refreshing..." : "Refresh"}
           </button>
           <button
             type="button"
@@ -2872,36 +3026,38 @@ function AppointmentsView({
             <FaFilePdf /> Download PDF
           </button>
         </div>
-      }
-    >
-      {/* Command Center Toolbar: Tabs, Search & Filters */}
-      <div className="dp-command-toolbar">
-        {/* Quick Filter Tabs */}
-        <div className="dp-filter-tabs">
-          {[
-            { id: "all", label: "All Appointments", count: tabCounts.all },
-            { id: "today", label: "Today", count: tabCounts.today },
-            { id: "upcoming", label: "Upcoming", count: tabCounts.upcoming },
-            { id: "pending", label: "Pending", count: tabCounts.pending },
-            { id: "completed", label: "Completed", count: tabCounts.completed },
-            { id: "cancelled", label: "Cancelled", count: tabCounts.cancelled },
-          ].map((tab) => (
-            <button
-              type="button"
-              key={tab.id}
-              className={`dp-filter-tab ${activeTab === tab.id ? "active" : ""}`}
-              onClick={() => {
-                setActiveTab(tab.id);
-                setPage(1);
-              }}
-            >
-              <span>{tab.label}</span>
-              <span className="dp-tab-count">{tab.count}</span>
-            </button>
-          ))}
-        </div>
+      </div>
 
-        {/* Filter Controls Row */}
+      {/* Appointment Status Summary Cards */}
+      <div className="dp-appt-summary-grid" role="tablist" aria-label="Appointment summary categories">
+        {[
+          { id: "all", label: "All Appointments", count: tabCounts.all },
+          { id: "today", label: "Today", count: tabCounts.today },
+          { id: "upcoming", label: "Upcoming", count: tabCounts.upcoming },
+          { id: "pending", label: "Pending", count: tabCounts.pending },
+          { id: "confirmed", label: "Confirmed", count: tabCounts.confirmed },
+          { id: "completed", label: "Completed", count: tabCounts.completed },
+          { id: "cancelled", label: "Cancelled", count: tabCounts.cancelled },
+        ].map((card) => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === card.id}
+            key={card.id}
+            className={`dp-appt-summary-card ${activeTab === card.id ? "active" : ""}`}
+            onClick={() => {
+              setActiveTab(card.id);
+              setPage(1);
+            }}
+          >
+            <span className="dp-appt-summary-label">{card.label}</span>
+            <strong className="dp-appt-summary-val">{card.count}</strong>
+          </button>
+        ))}
+      </div>
+
+      {/* Search & Multi-Filter Controls */}
+      <div className="dp-command-toolbar">
         <div className="dp-filter-controls">
           <div className="dp-search-input-wrap">
             <FaSearch />
@@ -2918,6 +3074,7 @@ function AppointmentsView({
               <button
                 type="button"
                 className="dp-search-clear-btn"
+                aria-label="Clear search"
                 onClick={() => {
                   setSearch("");
                   setPage(1);
@@ -2928,6 +3085,17 @@ function AppointmentsView({
             )}
           </div>
 
+          <input
+            type="date"
+            className="dp-filter-date-input"
+            value={selectedDate}
+            onChange={(e) => {
+              setSelectedDate(e.target.value);
+              setPage(1);
+            }}
+            title="Filter by appointment date"
+          />
+
           <select
             className="dp-filter-select"
             value={consultationType}
@@ -2935,6 +3103,7 @@ function AppointmentsView({
               setConsultationType(e.target.value);
               setPage(1);
             }}
+            aria-label="Filter by consultation type"
           >
             <option value="all">All Modes</option>
             <option value="clinic">Clinic Visit</option>
@@ -2948,24 +3117,30 @@ function AppointmentsView({
               setPaymentStatus(e.target.value);
               setPage(1);
             }}
+            aria-label="Filter by payment status"
           >
             <option value="all">All Payments</option>
             <option value="paid">Paid</option>
-            <option value="cash_pending">Cash Pending</option>
-            <option value="online_pending">Online Pending</option>
+            <option value="cash_pending">Pending / Cash</option>
             <option value="refunded">Refunded</option>
           </select>
 
-          <input
-            type="date"
-            className="dp-filter-date-input"
-            value={selectedDate}
+          <select
+            className="dp-filter-select"
+            value={statusFilter}
             onChange={(e) => {
-              setSelectedDate(e.target.value);
+              setStatusFilter(e.target.value);
               setPage(1);
             }}
-            title="Filter by appointment date"
-          />
+            aria-label="Filter by appointment status"
+          >
+            <option value="all">All Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="completed">Completed</option>
+            <option value="rescheduled">Rescheduled</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
 
           {hasActiveFilters && (
             <button
@@ -3041,7 +3216,7 @@ function AppointmentsView({
                       setPage(1);
                     }}
                   >
-                    View All Appointments ({masterAppointments.length || fallbackAppointments.length})
+                    View All Appointments ({baseAppointments.length})
                   </button>
                 ) : null}
               </div>
@@ -3071,7 +3246,7 @@ function AppointmentsView({
                   const isCompleted = (item.status || "").toLowerCase() === "completed";
                   const isConfirmed = (item.status || "").toLowerCase() === "confirmed";
                   const isPending = (item.status || "").toLowerCase() === "pending";
-                  const isCancelled = ["cancel", "cancelled", "missed"].includes((item.status || "").toLowerCase());
+                  const isCancelled = ["cancel", "cancelled", "missed", "rejected"].includes((item.status || "").toLowerCase());
 
                   return (
                     <tr key={item._id}>
@@ -3171,7 +3346,7 @@ function AppointmentsView({
                                 type="button"
                                 className="dp-btn dp-btn-danger dp-btn-sm"
                                 disabled={saving}
-                                onClick={() => onStatus(item._id, "cancel", "Reject Appointment")}
+                                onClick={() => onStatus(item._id, "rejected", "Reject Appointment")}
                                 title="Reject this booking"
                               >
                                 <FaTimes /> Reject
@@ -3286,7 +3461,7 @@ function AppointmentsView({
                             type="button"
                             className="dp-btn dp-btn-danger dp-btn-sm"
                             disabled={saving}
-                            onClick={() => onStatus(item._id, "cancel", "Reject Appointment")}
+                            onClick={() => onStatus(item._id, "rejected", "Reject Appointment")}
                           >
                             Reject
                           </button>
@@ -3320,36 +3495,57 @@ function AppointmentsView({
 
             {/* Pagination Controls */}
             <div className="dp-pagination">
-              <div style={{ fontWeight: 600, color: "#475569", fontSize: "0.88rem" }}>
-                Showing {Math.min((page - 1) * pageSize + 1, filteredAppointments.length)}–
-                {Math.min(page * pageSize, filteredAppointments.length)} of {filteredAppointments.length} appointments
-              </div>
-              <div className="dp-pagination-buttons">
-                <button
-                  type="button"
-                  className="dp-page-btn"
-                  disabled={page <= 1 || loadingList}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  <FaChevronLeft /> Previous
-                </button>
-                <span style={{ fontWeight: 750, color: "#0f172a" }}>
-                  Page {page} of {totalPages}
+              <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", fontWeight: 600, color: "#475569", fontSize: "0.88rem" }}>
+                <span>
+                  Showing{" "}
+                  {pageSizeOption === "all"
+                    ? `1–${filteredAppointments.length}`
+                    : `${Math.min((page - 1) * effectivePageSize + 1, filteredAppointments.length)}–${Math.min(page * effectivePageSize, filteredAppointments.length)}`}{" "}
+                  of {filteredAppointments.length} appointments
                 </span>
-                <button
-                  type="button"
-                  className="dp-page-btn"
-                  disabled={page >= totalPages || loadingList}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                <select
+                  className="dp-page-size-select"
+                  value={pageSizeOption}
+                  onChange={(e) => {
+                    setPageSizeOption(e.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="Rows per page"
                 >
-                  Next <FaChevronRight />
-                </button>
+                  <option value="10">10 / page</option>
+                  <option value="20">20 / page</option>
+                  <option value="50">50 / page</option>
+                  <option value="all">Show All</option>
+                </select>
               </div>
+              {pageSizeOption !== "all" && totalPages > 1 && (
+                <div className="dp-pagination-buttons">
+                  <button
+                    type="button"
+                    className="dp-page-btn"
+                    disabled={page <= 1 || loadingList}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    <FaChevronLeft /> Previous
+                  </button>
+                  <span style={{ fontWeight: 750, color: "#0f172a" }}>
+                    Page {page} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="dp-page-btn"
+                    disabled={page >= totalPages || loadingList}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    Next <FaChevronRight />
+                  </button>
+                </div>
+              )}
             </div>
           </>
         )}
       </div>
-    </Panel>
+    </section>
   );
 }
 
@@ -3456,6 +3652,12 @@ function AppointmentDetailsView({
     appointment.hospital?.name ||
     appointment.hospitalName ||
     "HealPoint Hospital";
+  const hospitalPhone =
+    doctor.hospitalId?.phone ||
+    doctor.hospitalId?.contact?.reception ||
+    appointment.hospitalId?.phone ||
+    appointment.hospitalPhone ||
+    "";
   const reportEntries = appointment.medicalReports || [];
 
   const downloadText = () => {
@@ -3464,7 +3666,7 @@ function AppointmentDetailsView({
       "        HEALPOINT MEDICAL PRESCRIPTION",
       "==============================================",
       `Doctor        : ${doctorName} (${doctorSpeciality})`,
-      `Hospital      : ${hospitalName}`,
+      `Hospital      : ${hospitalName}${hospitalPhone ? ` (${hospitalPhone})` : ""}`,
       "",
       "----------------------------------------------",
       "PATIENT DETAILS",
@@ -3537,7 +3739,7 @@ function AppointmentDetailsView({
   const downloadPrescriptionPdf = () => {
     const pdfLines = [
       `Doctor        : ${doctorName} (${doctorSpeciality})`,
-      `Hospital      : ${hospitalName}`,
+      `Hospital      : ${hospitalName}${hospitalPhone ? ` (${hospitalPhone})` : ""}`,
       "",
       "PATIENT DETAILS",
       `Patient       : ${patientName}`,
@@ -3886,7 +4088,8 @@ function PatientQueueView({ doctorId, doctor, onRefresh }) {
   const summary = queueData?.summary || {
     todayDate: new Date().toLocaleDateString("en-IN"),
     doctorName: formatDoctorTitle(doctor?.name),
-    hospitalName: doctor?.hospitalId?.name || "Hospital",
+    hospitalName: doctor?.hospitalId?.name || doctor?.hospitalName || "Hospital",
+    hospitalPhone: doctor?.hospitalId?.phone || doctor?.hospitalId?.contact?.reception || "",
     department: doctor?.department || doctor?.speciality || "OPD",
     totalToday: 0,
     waitingCount: 0,
@@ -6622,7 +6825,7 @@ function ConsultationWorkspaceView({
                   <span>Follow-Up Date</span>
                   <input
                     type="date"
-                    min={new Date().toISOString().split("T")[0]}
+                    min={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date())}
                     value={followUpDate}
                     onChange={(e) => setFollowUpDate(e.target.value)}
                   />
@@ -8741,7 +8944,7 @@ function PrescriptionsView({
               <small>DATE OF VISIT</small>
               <strong>
                 {currentAppointment.slotDate ||
-                  new Date().toISOString().split("T")[0]}
+                  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date())}
               </strong>
             </div>
           </div>
@@ -11332,6 +11535,7 @@ function EarningsView({
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
   const [earningsData, setEarningsData] = useState(null);
+  const [earningsError, setEarningsError] = useState("");
   const [analyticsData, setAnalyticsData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -11348,6 +11552,7 @@ function EarningsView({
       return;
     }
     setLoading(true);
+    setEarningsError("");
     try {
       let url = `/api/v1/doctor/panel/${effectiveDoctorId}/earnings?filter=${filter}`;
       if (filter === "custom" && customStartDate && customEndDate) {
@@ -11358,9 +11563,9 @@ function EarningsView({
         setEarningsData(res.data);
       }
     } catch (err) {
-      toast.error(
-        err.response?.data?.message || "Failed to load earnings data",
-      );
+      const msg = err.response?.data?.message || "Failed to load earnings data";
+      setEarningsError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -11508,6 +11713,19 @@ function EarningsView({
     );
     toast.success("PDF financial statement generated");
   };
+
+  if (earningsError && !earningsData && !loading) {
+    return (
+      <Panel title="Doctor Financial & Clinical Analytics Hub">
+        <div className="dp-alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+          <span>{earningsError}</span>
+          <button type="button" className="dp-btn dp-btn-primary dp-btn-sm" onClick={fetchEarnings}>
+            <FaSyncAlt /> Retry
+          </button>
+        </div>
+      </Panel>
+    );
+  }
 
   return (
     <Panel title="Doctor Financial & Clinical Analytics Hub">
@@ -13160,6 +13378,7 @@ function EarningsView({
 function NotificationsView({ doctorId, doctor, onCountChange, navigate }) {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [notifError, setNotifError] = useState("");
   const [filter, setFilter] = useState("all");
   const [markingAll, setMarkingAll] = useState(false);
   const [markingId, setMarkingId] = useState(null);
@@ -13167,6 +13386,7 @@ function NotificationsView({ doctorId, doctor, onCountChange, navigate }) {
   const fetchNotifications = async () => {
     if (!doctorId) return;
     setLoading(true);
+    setNotifError("");
     try {
       const res = await api.get(
         `/api/v1/doctor/panel/${doctorId}/notifications`,
@@ -13177,9 +13397,9 @@ function NotificationsView({ doctorId, doctor, onCountChange, navigate }) {
         onCountChange(res.data.unreadCount);
       }
     } catch (err) {
-      toast.error(
-        err.response?.data?.message || "Failed to load notifications",
-      );
+      const msg = err.response?.data?.message || "Failed to load notifications";
+      setNotifError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -13372,6 +13592,13 @@ function NotificationsView({ doctorId, doctor, onCountChange, navigate }) {
             style={{ padding: "40px", textAlign: "center" }}
           >
             Loading notifications...
+          </div>
+        ) : notifError ? (
+          <div className="dp-alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+            <span>{notifError}</span>
+            <button type="button" className="dp-btn dp-btn-outline dp-btn-sm" onClick={fetchNotifications}>
+              <FaSyncAlt /> Retry
+            </button>
           </div>
         ) : filteredNotifications.length === 0 ? (
           <EmptyState

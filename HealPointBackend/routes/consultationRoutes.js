@@ -12,7 +12,11 @@ import {
 } from "../controllers/consultationController.js";
 import appointmentModel from "../models/appointmentModel.js";
 import doctorModel from "../models/doctorModel.js";
-import { authenticate } from "../middlewares/authMiddlewares.js";
+import {
+  authenticate,
+  enforceHospitalScope,
+  requireHospitalPermission,
+} from "../middlewares/authMiddlewares.js";
 
 const router = express.Router();
 
@@ -87,7 +91,7 @@ router.delete("/doctor/:doctorId/meeting-link/:appointmentId", authenticate, rem
 // ---------------------------------------------------------------------------
 // 5. Analytics & Reporting (Strict Hospital-Isolation)
 // ---------------------------------------------------------------------------
-router.get("/hospital/stats", authenticate, getHospitalConsultationStats);
+router.get("/hospital/stats", authenticate, enforceHospitalScope, requireHospitalPermission("appointments", "reports", "dashboard"), getHospitalConsultationStats);
 
 router.get("/super-admin/stats", authenticate, async (req, res) => {
   try {

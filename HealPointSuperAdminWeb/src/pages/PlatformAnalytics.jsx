@@ -80,6 +80,7 @@ const PlatformAnalytics = () => {
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = async () => {
+    if (refreshing && !loadingHospitals) return;
     setRefreshing(true);
     dispatch(getStats());
     dispatch(getAnalytics(range));

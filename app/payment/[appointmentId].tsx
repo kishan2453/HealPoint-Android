@@ -369,6 +369,7 @@ export default function PaymentScreen() {
 
           <Card padded style={styles.stateCard}>
             {detailRow("Doctor", appointment?.doctorName || "Doctor")}
+            {appointment?.hospitalName ? detailRow("Hospital", appointment.hospitalName) : null}
             {detailRow("Date", formatDDMMYYYY(appointment?.slotDate || appointment?.bookingDate || appointment?.date))}
             {detailRow("Time", appointment?.bookingTime || "-")}
             {detailRow("Patient", appointment?.patientName || "Patient")}

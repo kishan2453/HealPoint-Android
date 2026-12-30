@@ -16,3 +16,4 @@ _backup_HealPointSuperAdminWeb/
 backups/
 *.log
 *.err
+.env*

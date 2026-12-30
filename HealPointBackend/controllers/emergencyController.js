@@ -230,6 +230,9 @@ export const cancelEmergencyRequest = async (req, res) => {
     if (!emergency) {
       return res.status(404).json({ success: false, message: "Emergency request not found" });
     }
+    if (req.hospitalId && emergency.hospitalId && String(emergency.hospitalId) !== String(req.hospitalId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: Emergency belongs to another hospital" });
+    }
 
     const isPatient = String(emergency.patientId) === String(userId);
     const isAdmin = Boolean(
@@ -294,7 +297,7 @@ export const getHospitalEmergencies = async (req, res) => {
 
     const filter = {};
     if (hospitalId) {
-      filter.$or = [{ hospitalId }, { hospitalId: null }];
+      filter.hospitalId = hospitalId;
     }
 
     if (status && status !== "all") {

@@ -137,6 +137,7 @@ const APPOINTMENT_STATUS_LABEL: Record<
   confirmed: { label: "Confirmed", variant: "success" },
   completed: { label: "Completed", variant: "primary" },
   cancel: { label: "Cancelled", variant: "error" },
+  rejected: { label: "Rejected", variant: "error" },
   rescheduled: { label: "Rescheduled", variant: "neutral" },
   missed: { label: "Missed", variant: "error" },
 };

@@ -121,7 +121,7 @@ export async function cancelAppointment(
 ): Promise<{ success: boolean; message: string }> {
   return api.post<{ success: boolean; message: string }>(
     `/appointment/cancel/${appointmentId}`,
-    undefined,
+    {},
     {
       auth: true,
     },

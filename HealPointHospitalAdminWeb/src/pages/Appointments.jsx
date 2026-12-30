@@ -26,6 +26,7 @@ import {
   FaDownload,
 } from "react-icons/fa";
 import api from "../services/api";
+import { subscribeHospitalSync } from "../services/socket";
 import { toast } from "react-toastify";
 import { jsPDF } from "jspdf";
 import AppointmentDetailsModal from "../components/AppointmentDetailsModal";
@@ -129,8 +130,37 @@ export default function Appointments({ hospital }) {
     }
   };
 
+  const latestFetchRef = React.useRef(fetchAppointments);
+  latestFetchRef.current = fetchAppointments;
+
   useEffect(() => {
     fetchDropdownData();
+    let syncTimer = null;
+    const triggerLiveSync = () => {
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        latestFetchRef.current?.();
+      }, 350);
+    };
+    const unsub = subscribeHospitalSync({
+      onAppointmentSync: triggerLiveSync,
+      onNotification: triggerLiveSync,
+    });
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") triggerLiveSync();
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") latestFetchRef.current?.();
+    }, 20000);
+    return () => {
+      if (syncTimer) clearTimeout(syncTimer);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      clearInterval(pollInterval);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -231,6 +261,7 @@ export default function Appointments({ hospital }) {
       case "completed":
         return "status-pill status-green";
       case "cancel":
+      case "rejected":
         return "status-pill status-danger";
       case "rescheduled":
         return "status-pill status-purple";
@@ -250,6 +281,8 @@ export default function Appointments({ hospital }) {
         return "Completed";
       case "cancel":
         return "Cancelled";
+      case "rejected":
+        return "Rejected";
       case "rescheduled":
         return "Rescheduled";
       case "missed":
@@ -279,7 +312,7 @@ export default function Appointments({ hospital }) {
         doc.addPage();
         y = 20;
       }
-      const pName = item.userId?.name || "Patient";
+      const pName = item.patientName || item.userId?.name || "Patient";
       const dName = item.doctorId?.name || "Doctor";
       const line = `${idx + 1}. [${item.appointmentId || item._id.slice(-6)}] ${item.slotDate} ${item.slotTime} - ${pName} with ${formatDoctorName(dName, "Doctor")} | Status: ${item.status.toUpperCase()} | Fee: ${formatMoney(item.amount)}`;
       doc.text(line, 14, y);
@@ -586,6 +619,7 @@ export default function Appointments({ hospital }) {
                     <option value="completed">Completed</option>
                     <option value="rescheduled">Rescheduled</option>
                     <option value="cancel">Cancelled</option>
+                    <option value="rejected">Rejected</option>
                   </select>
                 </div>
 
@@ -736,8 +770,7 @@ export default function Appointments({ hospital }) {
                 </thead>
                 <tbody>
                   {appointments.map((item) => {
-                    const isPaid =
-                      item.paymentStatus === "paid" || item.payment === true;
+                    const isPaid = item.payment === true || ["paid", "success", "succeeded", "captured"].includes(String(item.paymentStatus || "").toLowerCase());
                     const deptName =
                       item.department ||
                       item.doctorId?.department ||
@@ -767,7 +800,7 @@ export default function Appointments({ hospital }) {
                               )}
                             </div>
                             <div>
-                              <strong>{item.userId?.name || "Patient"}</strong>
+                              <strong>{item.patientName || item.userId?.name || "Patient"}</strong>
                               <small>
                                 {item.patientPhone ||
                                   item.userId?.phone ||
@@ -934,7 +967,7 @@ export default function Appointments({ hospital }) {
                               </button>
                             )}
 
-                            {!["completed", "cancel", "missed"].includes(
+                            {!["completed", "cancel", "rejected", "missed"].includes(
                               item.status,
                             ) && (
                               <button
@@ -948,7 +981,7 @@ export default function Appointments({ hospital }) {
                               </button>
                             )}
 
-                            {!["completed", "cancel", "missed"].includes(
+                            {!["completed", "cancel", "rejected", "missed"].includes(
                               item.status,
                             ) && (
                               <button

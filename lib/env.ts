@@ -31,7 +31,7 @@ import { Platform } from "react-native";
 export const API_PORT = 8080;
 
 /** Verified active Wi-Fi LAN IPv4 of the backend host. */
-export const DEFAULT_LAN_IP = "192.168.1.36";
+export const DEFAULT_LAN_IP = "192.168.1.34";
 
 /** Every API route lives under this base path on the backend. */
 export const API_BASE_PATH = "/api/v1";
@@ -158,6 +158,19 @@ export function resolveApiUrl(): string {
       return explicit;
     }
     return PRODUCTION_API_URL;
+  }
+
+  // If running Expo Web locally on localhost/127.0.0.1 and .env points at a stale
+  // LAN IP (e.g. after Wi-Fi DHCP changes), resolve cleanly to localhost backend.
+  if (
+    isWeb &&
+    !isProd &&
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1") &&
+    (!explicit || isPrivateLanUrl(explicit))
+  ) {
+    return `http://${window.location.hostname}:${API_PORT}${API_BASE_PATH}`;
   }
 
   // If Metro dev server host is detected in development (Android/iOS dev):

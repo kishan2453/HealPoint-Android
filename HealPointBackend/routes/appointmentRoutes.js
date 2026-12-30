@@ -14,6 +14,8 @@ import {
   cancelAppointment,
   rescheduleAppointment,
   updateAppointmentStatus,
+  refundAppointmentPayment,
+  saveAppointmentNotes,
   getAvailableSlots,
   validateSlot,
   getHealthWallet,
@@ -72,12 +74,14 @@ router.post("/create", authenticate, bookAppointment);
 router.post("/book", authenticate, bookAppointment);
 router.post("/book-appointment", authenticate, bookAppointment);
 router.get("/get-all-appointments", authenticate, getAllAppointments);
+router.get("/get-all", authenticate, getAllAppointments);
 router.get("/all", authenticate, getAllAppointments);
 router.get("/doctor/:id", authenticate, getDoctorAppointments);
 router.get("/get-user-appointments/:id", authenticate, getUserAppointments);
 router.get("/get-user-appointments", authenticate, getUserAppointments);
 router.get("/my", authenticate, getUserAppointments);
 router.get("/get-user-appointment-details/:id", authenticate, getAppointmentDetails);
+router.get("/get-details/:id", authenticate, getAppointmentDetails);
 // Pre-Consultation Preparation Center (Task 5)
 router.get("/preparation/:id", authenticate, getAppointmentPreparation);
 router.post("/preparation/:id/questions", authenticate, saveAppointmentQuestions);
@@ -87,6 +91,9 @@ router.get("/:id", authenticate, getAppointmentDetails);
 router.post("/cancel/:id", authenticate, cancelAppointment);
 router.post("/reschedule/:id", authenticate, rescheduleAppointment);
 router.patch("/reschedule/:id", authenticate, rescheduleAppointment);
+router.patch("/update-status/:id", authenticate, updateAppointmentStatus);
+router.post("/refund/:id", authenticate, refundAppointmentPayment);
+router.post("/add-notes/:id", authenticate, saveAppointmentNotes);
 router.patch("/:id/status", authenticate, updateAppointmentStatus);
 router.post("/:id/status", authenticate, updateAppointmentStatus);
 

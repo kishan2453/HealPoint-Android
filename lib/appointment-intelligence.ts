@@ -194,6 +194,7 @@ export function deriveAppointmentIntelligence(
   const status = String(rawStatus).toLowerCase() as AppointmentStatus;
 
   const isCancelled = status === "cancel";
+  const isRejected = status === "rejected";
   const isCompleted = status === "completed";
   const isConfirmed = status === "confirmed";
   const isPending = status === "pending";
@@ -377,7 +378,12 @@ export function deriveAppointmentIntelligence(
   let currentStatusVariant: BadgeVariant = "warning";
   let currentStatusDesc = "Awaiting doctor confirmation";
 
-  if (isCancelled) {
+  if (isRejected) {
+    currentStatusKey = "rejected";
+    currentStatusLabel = "Rejected";
+    currentStatusVariant = "error";
+    currentStatusDesc = "Doctor declined this booking request";
+  } else if (isCancelled) {
     currentStatusKey = "cancelled";
     currentStatusLabel = "Cancelled";
     currentStatusVariant = "error";
@@ -413,10 +419,17 @@ export function deriveAppointmentIntelligence(
     currentStatusVariant = "success";
     currentStatusDesc = "Fast-track QR pass is active for check-in";
   } else if (isConfirmed) {
-    currentStatusKey = "confirmed";
-    currentStatusLabel = "Confirmed";
-    currentStatusVariant = "success";
-    currentStatusDesc = "Doctor confirmed your booking";
+    if (isPast) {
+      currentStatusKey = "concluded";
+      currentStatusLabel = "Past Visit";
+      currentStatusVariant = "neutral";
+      currentStatusDesc = "Scheduled consultation time has passed";
+    } else {
+      currentStatusKey = "confirmed";
+      currentStatusLabel = "Confirmed";
+      currentStatusVariant = "success";
+      currentStatusDesc = "Doctor confirmed your booking";
+    }
   } else if (isRescheduled) {
     currentStatusKey = "rescheduled";
     currentStatusLabel = "Rescheduled";
@@ -438,7 +451,7 @@ export function deriveAppointmentIntelligence(
     appointment.medicalReports && appointment.medicalReports.length > 0,
   );
 
-  if (isCancelled || isMissed) {
+  if (isCancelled || isRejected || isMissed) {
     nextActionKey = "VIEW_DETAILS";
     nextActionLabel = "View Appointment Details";
     nextActionIcon = "document-text-outline";

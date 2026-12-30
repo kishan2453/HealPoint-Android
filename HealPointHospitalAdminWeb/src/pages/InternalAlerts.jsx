@@ -40,7 +40,7 @@ export default function InternalAlerts() {
       if (categoryFilter !== "all") params.set("category", categoryFilter);
       if (statusFilter !== "all") params.set("isResolved", statusFilter === "resolved" ? "true" : "false");
 
-      const res = await api.get(`/internal-alerts?${params.toString()}`);
+      const res = await api.get(`/api/v1/internal-alerts?${params.toString()}`);
       if (res.data?.success) {
         setAlerts(res.data.alerts || []);
         setUnreadCount(res.data.unreadCount || 0);
@@ -59,7 +59,7 @@ export default function InternalAlerts() {
 
   const handleMarkRead = async (id) => {
     try {
-      const res = await api.patch(`/internal-alerts/${id}/read`);
+      const res = await api.patch(`/api/v1/internal-alerts/${id}/read`);
       if (res.data?.success) {
         fetchAlerts();
       }
@@ -70,7 +70,7 @@ export default function InternalAlerts() {
 
   const handleMarkAllRead = async () => {
     try {
-      const res = await api.post(`/internal-alerts/mark-all-read`);
+      const res = await api.post(`/api/v1/internal-alerts/mark-all-read`);
       if (res.data?.success) {
         toast.success("All alerts marked as read");
         fetchAlerts();
@@ -84,7 +84,7 @@ export default function InternalAlerts() {
     e.preventDefault();
     if (!resolvingAlert) return;
     try {
-      const res = await api.patch(`/internal-alerts/${resolvingAlert._id}/resolve`, {
+      const res = await api.patch(`/api/v1/internal-alerts/${resolvingAlert._id}/resolve`, {
         resolutionNotes,
       });
       if (res.data?.success) {
@@ -101,7 +101,7 @@ export default function InternalAlerts() {
   const handleCreateAlert = async (e) => {
     e.preventDefault();
     try {
-      const res = await api.post("/internal-alerts", formData);
+      const res = await api.post("/api/v1/internal-alerts", formData);
       if (res.data?.success) {
         toast.success("Internal alert broadcasted");
         setShowCreateModal(false);

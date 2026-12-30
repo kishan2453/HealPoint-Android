@@ -7,7 +7,12 @@ import {
   getAppointmentQRSummary,
   getAppointmentLiveQueueStatus,
 } from "../controllers/checkInController.js";
-import { authenticate, optionalAuth } from "../middlewares/authMiddlewares.js";
+import {
+  authenticate,
+  optionalAuth,
+  enforceHospitalScope,
+  requireHospitalPermission,
+} from "../middlewares/authMiddlewares.js";
 
 const router = express.Router();
 
@@ -18,7 +23,7 @@ router.get("/appointment/:appointmentId/qr", optionalAuth, getAppointmentQRSumma
 router.get("/appointment/:appointmentId/queue-status", optionalAuth, getAppointmentLiveQueueStatus);
 
 // Hospital Admin Check-In Scanner & Live Queue
-router.post("/scan", authenticate, processScanCheckIn);
-router.get("/hospital/queue-overview", authenticate, getHospitalQueueOverview);
+router.post("/scan", authenticate, enforceHospitalScope, requireHospitalPermission("appointments"), processScanCheckIn);
+router.get("/hospital/queue-overview", authenticate, enforceHospitalScope, requireHospitalPermission("appointments"), getHospitalQueueOverview);
 
 export default router;

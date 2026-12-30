@@ -71,7 +71,10 @@ const HospitalManagement = () => {
   const coverInputRef = useRef(null);
   const PAGE_SIZE = 8;
 
-  const load = async () => {
+  const [refreshing, setRefreshing] = useState(false);
+  const load = async (isManualRefresh = false) => {
+    if (loading || refreshing) return;
+    if (isManualRefresh) setRefreshing(true);
     setLoading(true);
     setLoadError("");
     try {
@@ -81,6 +84,7 @@ const HospitalManagement = () => {
       setLoadError(error.response?.data?.message || "Unable to load hospitals");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -166,8 +170,8 @@ const HospitalManagement = () => {
       state: hospital.location?.state || "",
       pincode: hospital.location?.pincode || "",
       mapsUrl: hospital.location?.mapsUrl || "",
-      phone: hospital.contact?.phone || hospital.contact?.reception || "",
-      email: hospital.contact?.email || "",
+      phone: hospital.contact?.phone || hospital.contact?.reception || hospital.phone || "",
+      email: hospital.contact?.email || hospital.email || "",
       website: hospital.contact?.website || "",
       logo: hospital.logo || "",
       coverImage: hospital.coverImage || "",
@@ -701,8 +705,14 @@ const HospitalManagement = () => {
       <section className="panel-card">
         <div className="section-heading">
           <h3>Hospital Directory</h3>
-          <button type="button" className="btn btn-light" onClick={load}>
-            Refresh
+          <button
+            type="button"
+            className="btn btn-light"
+            onClick={() => load(true)}
+            disabled={loading || refreshing}
+          >
+            <span className={refreshing ? "sa-spin" : ""} aria-hidden="true">↻</span>{" "}
+            {refreshing ? "Refreshing..." : "Refresh"}
           </button>
         </div>
         {loading ? (
@@ -770,9 +780,9 @@ const HospitalManagement = () => {
                           .join(", ") || "Not available"}
                       </td>
                       <td>
-                        {hospital.contact?.phone || "—"}
+                        {hospital.contact?.phone || hospital.contact?.reception || hospital.phone || "—"}
                         <br />
-                        <small>{hospital.contact?.email || "—"}</small>
+                        <small>{hospital.contact?.email || hospital.email || "—"}</small>
                       </td>
                       <td>{hospital.doctorCount || 0}</td>
                       <td>{hospital.patientCount || 0}</td>
@@ -933,15 +943,15 @@ const HospitalManagement = () => {
               <div>
                 <strong>Contact</strong>
                 <p>
-                  <FaPhoneAlt /> {viewing.contact?.phone || "Not available"}
+                  <FaPhoneAlt /> {viewing.contact?.phone || viewing.contact?.reception || viewing.phone || "Not available"}
                 </p>
-                {viewing.contact?.emergency && (
+                {(viewing.contact?.emergency || viewing.emergencyPhone) && (
                   <p style={{ color: "#DC2626", fontWeight: "600" }}>
-                    <FaPhoneAlt /> Emergency: {viewing.contact.emergency}
+                    <FaPhoneAlt /> Emergency: {viewing.contact?.emergency || viewing.emergencyPhone}
                   </p>
                 )}
                 <p>
-                  <FaEnvelope /> {viewing.contact?.email || "Not available"}
+                  <FaEnvelope /> {viewing.contact?.email || viewing.email || "Not available"}
                 </p>
                 {viewing.contact?.website && (
                   <a

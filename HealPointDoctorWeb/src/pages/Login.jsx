@@ -81,22 +81,7 @@ export default function Login() {
           return;
         }
       } catch {
-        try {
-          const directRes = await fetch(
-            "http://localhost:8080/api/v1/hospital/get-all",
-          );
-          const json = await directRes.json();
-          const list = json?.hospitals || [];
-          if (list.length > 0) {
-            setHospitals(list);
-            setSignupData((item) => ({
-              ...item,
-              hospitalId: item.hospitalId || list[0]._id,
-            }));
-          }
-        } catch {
-          // Signup can still load or use default
-        }
+        // Hospital directory will stay empty if backend is unreachable
       }
     };
 

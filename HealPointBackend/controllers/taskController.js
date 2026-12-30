@@ -13,7 +13,7 @@ export const getTasks = async (req, res) => {
     } = req.query;
 
     const query = {};
-    const targetHospital = hospitalId || req.user?.hospitalId;
+    const targetHospital = req.hospitalId || req.user?.hospitalId || hospitalId;
     if (targetHospital) {
       query.$or = [{ hospitalId: targetHospital }, { hospitalId: null }];
     }

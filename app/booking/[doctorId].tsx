@@ -51,6 +51,11 @@ import {
   toDDMMYYYY,
   weekdayLabel,
 } from "@/lib/format";
+import {
+  doctorHospital,
+  doctorHospitalName,
+  doctorHospitalPhone,
+} from "@/lib/doctor";
 import { getDoctorImage } from "@/lib/image";
 import { isRazorpayCheckoutAvailable } from "@/lib/razorpay";
 import { isValidIndianPhone } from "@/lib/validation";
@@ -111,6 +116,7 @@ function BookingConfirmationView({
   paymentMethod = "cash",
   successAppointmentId,
   successReference,
+  successStatus = "pending",
   onViewPass,
   onViewDetails,
   onGoToAppointments,
@@ -128,6 +134,7 @@ function BookingConfirmationView({
   paymentMethod?: PaymentMethod;
   successAppointmentId: string;
   successReference: string;
+  successStatus?: string;
   onViewPass: () => void;
   onViewDetails: () => void;
   onGoToAppointments: () => void;
@@ -230,10 +237,15 @@ function BookingConfirmationView({
             ],
           }}
         >
-          <Text style={styles.confirmTitle}>Appointment Confirmed</Text>
+          <Text style={styles.confirmTitle}>
+            {String(successStatus).toLowerCase() === "confirmed"
+              ? "Appointment Confirmed"
+              : "Booking Request Received"}
+          </Text>
           <Text style={styles.confirmSubtitle}>
-            Your appointment has been registered and sent to the clinic
-            schedule.
+            {String(successStatus).toLowerCase() === "confirmed"
+              ? "Your appointment has been confirmed and added to the clinic schedule."
+              : "Your appointment request has been sent to the clinic schedule and is pending confirmation."}
           </Text>
 
           {/* Reference Badge */}
@@ -309,6 +321,15 @@ function BookingConfirmationView({
                 billing?.totalAmount === 0
                   ? "₹0 (Covered by Plan)"
                   : formatINR(billing?.totalAmount ?? doctor.fees)
+              }
+            />
+            <ConfirmRow
+              icon="information-circle"
+              label="Status"
+              value={
+                String(successStatus).toLowerCase() === "confirmed"
+                  ? "Confirmed"
+                  : "Pending Confirmation"
               }
             />
             <ConfirmRow
@@ -506,6 +527,7 @@ export default function BookingScreen() {
   const [bookingError, setBookingError] = useState("");
   const [successAppointmentId, setSuccessAppointmentId] = useState("");
   const [successReference, setSuccessReference] = useState("");
+  const [successStatus, setSuccessStatus] = useState("pending");
 
   useEffect(() => {
     let active = true;
@@ -727,8 +749,17 @@ export default function BookingScreen() {
   }, [doctorId, selectedDate]);
 
 
+  const selectedDateStr = toDDMMYYYY(selectedDate);
+  const isLeaveDate = Boolean(doctor?.leaveDates?.includes(selectedDateStr));
+  const isPastDate = isDatePastIST(selectedDate);
+  const isTodayDate = isDateTodayIST(selectedDate);
+
   const handleJoinWaitlist = async () => {
     if (!doctorId || waitlistJoining) return;
+    if (isPastDate) {
+      setWaitlistMessage("Cannot join waitlist for past dates.");
+      return;
+    }
     setWaitlistJoining(true);
     setWaitlistMessage("");
     try {
@@ -737,18 +768,15 @@ export default function BookingScreen() {
         preferredDate: selectedDateStr,
         preferredTimeSlot: "any",
       });
-      setWaitlistMessage("✓ Successfully registered on the waitlist! You will be notified instantly when a slot opens.");
+      const msg = res?.message || "Successfully registered on priority waitlist! You will be notified instantly when a slot opens.";
+      setWaitlistMessage(msg.startsWith("✓") ? msg : `✓ ${msg}`);
     } catch (err: any) {
-      setWaitlistMessage(err?.response?.data?.message || err?.message || "Could not register on waitlist");
+      const serverMsg = err?.serverMessage || err?.response?.data?.message || err?.message || "Could not register on waitlist";
+      setWaitlistMessage(serverMsg);
     } finally {
       setWaitlistJoining(false);
     }
   };
-
-  const selectedDateStr = toDDMMYYYY(selectedDate);
-  const isLeaveDate = Boolean(doctor?.leaveDates?.includes(selectedDateStr));
-  const isPastDate = isDatePastIST(selectedDate);
-  const isTodayDate = isDateTodayIST(selectedDate);
 
   const visibleSlots = useMemo(() => {
     if (isPastDate) return [];
@@ -835,8 +863,12 @@ export default function BookingScreen() {
 
     setSubmitting(true);
     try {
+      const doctorHospitalId =
+        doctorHospital(doctor)?._id ||
+        (typeof doctor.hospitalId === "string" ? doctor.hospitalId : undefined);
       const res = await appointmentService.bookAppointment({
         doctorId,
+        hospitalId: doctorHospitalId,
         slotDate: selectedDateStr,
         slotTime: selectedSlot,
         paymentMethod,
@@ -887,6 +919,10 @@ export default function BookingScreen() {
         String(
           booked?.appointmentId || booked?.displayAppointmentId || bookedId,
         ),
+      );
+      const bookedAny = booked as { status?: string; bookingStatus?: string } | undefined;
+      setSuccessStatus(
+        String(bookedAny?.status || bookedAny?.bookingStatus || "pending"),
       );
 
       // Atomically link referral with newly scheduled appointment
@@ -989,12 +1025,19 @@ export default function BookingScreen() {
                 title="View Hospital Doctors"
                 variant="outline"
                 icon="business-outline"
-                onPress={() =>
-                  router.push({
-                    pathname: "/hospital/[id]",
-                    params: { id: String(doctor.hospitalId) },
-                  })
-                }
+                onPress={() => {
+                  const targetHospitalId =
+                    doctorHospital(doctor)?._id ||
+                    (typeof doctor.hospitalId === "string"
+                      ? doctor.hospitalId
+                      : "");
+                  if (targetHospitalId) {
+                    router.push({
+                      pathname: "/hospital/[id]",
+                      params: { id: String(targetHospitalId) },
+                    });
+                  }
+                }}
               />
             ) : null}
             <Button
@@ -1014,10 +1057,8 @@ export default function BookingScreen() {
     doctor.specialization ||
     doctor.department ||
     "General Physician";
-  const hospitalName =
-    doctor.hospitalName ||
-    doctor.clinicInfo?.name ||
-    "Affiliated Medical Center";
+  const hospitalName = doctorHospitalName(doctor);
+  const hospitalPhone = doctorHospitalPhone(doctor);
 
   const stepStatus = (step: StepKey): "done" | "active" | "pending" => {
     if (step === "Date") return "done";
@@ -1043,6 +1084,7 @@ export default function BookingScreen() {
         paymentMethod={paymentMethod}
         successAppointmentId={successAppointmentId}
         successReference={successReference}
+        successStatus={successStatus}
         onViewPass={() =>
           router.replace({
             pathname: "/appointment/pass/[id]" as any,
@@ -1163,6 +1205,12 @@ export default function BookingScreen() {
               <Ionicons name="business" size={12} color={Palette.textMuted} />{" "}
               {hospitalName}
             </Text>
+            {hospitalPhone ? (
+              <Text style={styles.doctorHospital} numberOfLines={1}>
+                <Ionicons name="call-outline" size={12} color={Palette.primary} />{" "}
+                {hospitalPhone}
+              </Text>
+            ) : null}
             <View style={styles.doctorMetaRow}>
               <Text style={styles.doctorFee}>{formatINR(doctor.fees)}</Text>
               <Text style={styles.doctorFeeSub}>/ consultation</Text>
@@ -1505,23 +1553,27 @@ export default function BookingScreen() {
 
               {smartSuggestions.length > 0 && (
                 <View style={{ width: "100%", marginTop: 12, marginBottom: 8 }}>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: Palette.primary, marginBottom: 6 }}>
+                  <Text style={{ fontSize: 13, fontWeight: "700", color: Palette.primary, marginBottom: 8 }}>
                     Smart Slot Suggestions:
                   </Text>
                   {smartSuggestions.map((sug: { date: string; dayName: string; availableCount: number; sampleSlots: string[] }, idx: number) => (
                     <Pressable
                       key={idx}
-                      style={{
-                        backgroundColor: "#EFF6FF",
-                        borderColor: "#BFDBFE",
-                        borderWidth: 1,
-                        borderRadius: 8,
-                        padding: 10,
-                        marginBottom: 6,
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
+                      style={({ pressed }) => [
+                        {
+                          backgroundColor: "#F0F7FF",
+                          borderColor: "#BFDBFE",
+                          borderWidth: 1.5,
+                          borderRadius: 10,
+                          paddingVertical: 10,
+                          paddingHorizontal: 12,
+                          marginBottom: 8,
+                          flexDirection: "row",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        },
+                        pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] }
+                      ]}
                       onPress={() => {
                         const parts = sug.date.split("-");
                         if (parts.length === 3) {
@@ -1530,37 +1582,75 @@ export default function BookingScreen() {
                         }
                       }}
                     >
-                      <View>
-                        <Text style={{ fontWeight: "700", color: Palette.text, fontSize: 13 }}>
+                      <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
+                        <Text style={{ fontWeight: "700", color: Palette.text, fontSize: 13, marginBottom: 2 }} numberOfLines={1}>
                           {sug.dayName} ({sug.date})
                         </Text>
-                        <Text style={{ fontSize: 11, color: Palette.textMuted }}>
+                        <Text style={{ fontSize: 11, color: Palette.textMuted }} numberOfLines={1}>
                           Sample: {sug.sampleSlots.join(", ")}
                         </Text>
                       </View>
-                      <Badge variant="primary" label={`${sug.availableCount} slots`} />
+                      <View
+                        style={{
+                          flexShrink: 0,
+                          minWidth: 80,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: "#DBEAFE",
+                          borderColor: "#93C5FD",
+                          borderWidth: 1,
+                          borderRadius: 12,
+                          paddingHorizontal: 10,
+                          paddingVertical: 4,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#1D4ED8",
+                            fontWeight: "700",
+                            fontSize: 11,
+                            textAlign: "center",
+                          }}
+                          numberOfLines={1}
+                        >
+                          {sug.availableCount} Slots
+                        </Text>
+                      </View>
                     </Pressable>
                   ))}
                 </View>
               )}
 
               <Pressable
-                style={{
-                  backgroundColor: Palette.primary,
-                  paddingVertical: 10,
-                  paddingHorizontal: 16,
-                  borderRadius: 8,
-                  marginTop: 8,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                }}
+                style={({ pressed }) => [
+                  {
+                    backgroundColor: waitlistJoining ? "#93C5FD" : Palette.primary,
+                    paddingVertical: 12,
+                    paddingHorizontal: 18,
+                    borderRadius: 10,
+                    marginTop: 10,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 8,
+                    shadowColor: Palette.primary,
+                    shadowOffset: { width: 0, height: 2 },
+                    shadowOpacity: 0.15,
+                    shadowRadius: 4,
+                    elevation: 2,
+                  },
+                  pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
+                ]}
                 disabled={waitlistJoining}
                 onPress={handleJoinWaitlist}
               >
-                <Ionicons name="time-outline" size={16} color="#FFFFFF" />
-                <Text style={{ color: "#FFFFFF", fontWeight: "600", fontSize: 13 }}>
-                  {waitlistJoining ? "Joining..." : "Join Priority Waitlist"}
+                {waitlistJoining ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="time-outline" size={17} color="#FFFFFF" />
+                )}
+                <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 13 }}>
+                  {waitlistJoining ? "Joining Priority Waitlist..." : "Join Priority Waitlist"}
                 </Text>
               </Pressable>
 
@@ -2036,6 +2126,9 @@ export default function BookingScreen() {
             <SummaryRow label="Doctor" value={formatDoctorName(doctor.name)} />
             <SummaryRow label="Department" value={specialtyLabel} />
             <SummaryRow label="Hospital" value={hospitalName} />
+            {hospitalPhone ? (
+              <SummaryRow label="Hospital Phone" value={hospitalPhone} />
+            ) : null}
             <SummaryRow
               label="Appointment Date"
               value={formatDDMMYYYY(selectedDateStr)}

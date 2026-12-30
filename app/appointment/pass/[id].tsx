@@ -160,14 +160,27 @@ export default function DigitalHospitalPassScreen() {
   const appt = appointment;
   const qrAppt = qrData?.appointment;
 
+  const populatedHospital =
+    appt?.hospitalId && typeof appt.hospitalId === "object"
+      ? (appt.hospitalId as { name?: string; phone?: string; contact?: { phone?: string; reception?: string; emergency?: string } })
+      : null;
   const hospitalName =
-    appt?.hospitalName || qrAppt?.hospitalName || "HealPoint Medical Center";
+    populatedHospital?.name ||
+    appt?.hospitalName ||
+    qrAppt?.hospitalName ||
+    "HealPoint Medical Center";
   const hospitalAddress =
     appt?.hospitalAddress ||
     qrAppt?.hospitalAddress ||
     "Affiliated Hospital Campus";
   const hospitalCity = appt?.hospitalCity || qrAppt?.hospitalCity || "";
-  const hospitalPhone = appt?.hospitalPhone || qrAppt?.hospitalPhone || "";
+  const hospitalPhone =
+    populatedHospital?.contact?.phone ||
+    populatedHospital?.phone ||
+    populatedHospital?.contact?.reception ||
+    appt?.hospitalPhone ||
+    qrAppt?.hospitalPhone ||
+    "";
   const hospitalMapsUrl =
     appt?.hospitalMapsUrl || qrAppt?.hospitalMapsUrl || "";
 

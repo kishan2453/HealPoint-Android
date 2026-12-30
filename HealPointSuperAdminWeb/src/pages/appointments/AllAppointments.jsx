@@ -15,6 +15,7 @@ const statusLabels = {
   confirmed: "Confirmed",
   completed: "Completed",
   cancel: "Cancelled",
+  rejected: "Rejected",
   rescheduled: "Rescheduled",
   missed: "Missed Appointment",
 };
@@ -61,17 +62,35 @@ const AllAppointments = () => {
     dispatch(getAllAppointments());
 
     let debounceTimer = null;
+    const triggerRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        dispatch(getAllAppointments());
+      }, 400);
+    };
+
     const unsubscribe = subscribeAdminSync({
-      onAppointmentSync: () => {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-          dispatch(getAllAppointments());
-        }, 400);
-      },
+      onAppointmentSync: triggerRefresh,
     });
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        triggerRefresh();
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        dispatch(getAllAppointments());
+      }
+    }, 25000);
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      clearInterval(pollInterval);
       unsubscribe();
     };
   }, [dispatch]);
@@ -328,6 +347,7 @@ const AllAppointments = () => {
             { value: "confirmed", label: "Confirmed" },
             { value: "completed", label: "Completed" },
             { value: "cancel", label: "Cancelled" },
+  { value: "rejected", label: "Rejected" },
             { value: "rescheduled", label: "Rescheduled" },
             { value: "missed", label: "Missed Appointment" },
           ]}
@@ -390,6 +410,7 @@ const AllAppointments = () => {
               <th>SNO</th>
               <th>ID</th>
               <th>PATIENT</th>
+              <th>HOSPITAL</th>
               <th>DATE</th>
               <th>AMOUNT</th>
               <th>STATUS</th>
@@ -406,6 +427,15 @@ const AllAppointments = () => {
                   {a?.userId?.name || "NA"}
                   <br />
                   <small>{a?.userId?.email}</small>
+                </td>
+                <td>
+                  {a?.hospitalName || a?.hospitalId?.name || "—"}
+                  {(a?.hospitalPhone || a?.hospitalId?.phone) ? (
+                    <>
+                      <br />
+                      <small>{a?.hospitalPhone || a?.hospitalId?.phone}</small>
+                    </>
+                  ) : null}
                 </td>
                 <td>{a?.slotDate}</td>
                 <td>{a?.amount}/- RS</td>

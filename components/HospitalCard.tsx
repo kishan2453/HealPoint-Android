@@ -17,6 +17,7 @@ import {
   Typography,
 } from "@/constants/theme";
 import { useHospitalComparison } from "@/hooks/use-hospital-comparison";
+import { hospitalPhoneNumber } from "@/lib/doctor";
 import type { Hospital } from "@/types";
 
 interface HospitalCardProps {
@@ -86,6 +87,12 @@ function HospitalCardRaw({ hospital }: HospitalCardProps) {
           />{" "}
           {hospitalAddress(hospital)}
         </Text>
+        {hospitalPhoneNumber(hospital) ? (
+          <Text style={styles.phoneText} numberOfLines={1}>
+            <Ionicons name="call-outline" size={13} color={Palette.primary} />{" "}
+            {hospitalPhoneNumber(hospital)}
+          </Text>
+        ) : null}
 
         <View style={styles.metaRow}>
           <View style={styles.metaItem}>
@@ -248,6 +255,11 @@ const styles = StyleSheet.create({
   address: {
     ...Typography.bodySmall,
     color: Palette.textMuted,
+  },
+  phoneText: {
+    ...Typography.bodySmall,
+    color: Palette.primaryDark,
+    fontWeight: "600",
   },
   metaRow: {
     flexDirection: "row",

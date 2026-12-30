@@ -24,7 +24,7 @@ export default function ReportBuilder() {
   const handleGenerateReport = async () => {
     try {
       setLoading(true);
-      const res = await api.post("/report-builder/generate", {
+      const res = await api.post("/api/v1/report-builder/generate", {
         reportType,
         dateRangePreset,
         customStartDate: customStart || undefined,
@@ -51,7 +51,7 @@ export default function ReportBuilder() {
   const handleExportCSV = async () => {
     try {
       const res = await api.post(
-        "/report-builder/generate",
+        "/api/v1/report-builder/generate",
         {
           reportType,
           dateRangePreset,

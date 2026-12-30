@@ -9,7 +9,8 @@ export const login = createAsyncThunk(
       const res = await API.post("/user/login", { email, password });
 
       const user = res?.data?.user;
-      if (!user?.isAdmin || user.role !== "Super Admin") {
+      const roleNorm = String(user?.role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+      if (!user?.isAdmin || roleNorm !== "super_admin") {
         return thunkApi.rejectWithValue("Only HealPoint Super Admin users can login here");
       }
 

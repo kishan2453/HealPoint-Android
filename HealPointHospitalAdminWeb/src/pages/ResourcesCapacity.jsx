@@ -156,23 +156,45 @@ export default function ResourcesCapacity() {
             Real-time tracking of hospital rooms, beds, diagnostic equipment, and operational capacity
           </p>
         </div>
-        <button
-          onClick={() => setShowAddModal(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            background: "#2563EB",
-            color: "#FFFFFF",
-            border: "none",
-            borderRadius: "8px",
-            padding: "10px 18px",
-            fontWeight: "600",
-            cursor: "pointer",
-          }}
-        >
-          <FaPlus /> Add Resource
-        </button>
+        <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={fetchResources}
+            disabled={loading}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              background: "#F1F5F9",
+              color: "#334155",
+              border: "1px solid #CBD5E1",
+              borderRadius: "8px",
+              padding: "10px 14px",
+              fontWeight: "600",
+              cursor: loading ? "not-allowed" : "pointer",
+              opacity: loading ? 0.65 : 1,
+            }}
+          >
+            <FaSyncAlt className={loading ? "hp-spin" : ""} /> {loading ? "Refreshing..." : "Refresh"}
+          </button>
+          <button
+            onClick={() => setShowAddModal(true)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              background: "#2563EB",
+              color: "#FFFFFF",
+              border: "none",
+              borderRadius: "8px",
+              padding: "10px 18px",
+              fontWeight: "600",
+              cursor: "pointer",
+            }}
+          >
+            <FaPlus /> Add Resource
+          </button>
+        </div>
       </div>
 
       {/* Analytics KPI Cards */}

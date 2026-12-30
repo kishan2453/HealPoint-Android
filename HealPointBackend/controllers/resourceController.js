@@ -2,15 +2,13 @@ import mongoose from "mongoose";
 import resourceModel from "../models/resourceModel.js";
 import hospitalModel from "../models/hospitalModel.js";
 import { resolveHospitalId } from "./hospitalAdminController.js";
+import { isHospitalAdminUser, isSuperAdminUser } from "../middlewares/authMiddlewares.js";
 
 const isValidId = (id) => typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id);
 
 export const getResources = async (req, res) => {
   try {
-    let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
-      hospitalId = await resolveHospitalId(req);
-    }
+    let hospitalId = isSuperAdminUser(req.user) ? req.query.hospitalId : (req.hospitalId || (await resolveHospitalId(req)));
 
     const query = { isActive: true };
     if (hospitalId && isValidId(hospitalId)) {
@@ -63,6 +61,9 @@ export const getResourceById = async (req, res) => {
 
     const resource = await resourceModel.findById(id).populate("hospitalId", "name location");
     if (!resource) return res.status(404).json({ success: false, message: "Resource not found" });
+    if (!isSuperAdminUser(req.user) && req.hospitalId && String(resource.hospitalId?._id || resource.hospitalId) !== String(req.hospitalId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: Cross-hospital resource access denied" });
+    }
 
     return res.status(200).json({ success: true, resource });
   } catch (error) {
@@ -72,10 +73,7 @@ export const getResourceById = async (req, res) => {
 
 export const createResource = async (req, res) => {
   try {
-    let hospitalId = req.body.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
-      hospitalId = await resolveHospitalId(req);
-    }
+    let hospitalId = isSuperAdminUser(req.user) ? req.body.hospitalId : (req.hospitalId || (await resolveHospitalId(req)));
     if (!hospitalId || !isValidId(hospitalId)) {
       return res.status(400).json({ success: false, message: "Valid Hospital ID is required" });
     }
@@ -127,6 +125,9 @@ export const updateResource = async (req, res) => {
 
     const resource = await resourceModel.findById(id);
     if (!resource) return res.status(404).json({ success: false, message: "Resource not found" });
+    if (!isSuperAdminUser(req.user) && req.hospitalId && String(resource.hospitalId) !== String(req.hospitalId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: Cross-hospital resource access denied" });
+    }
 
     const fields = [
       "name",
@@ -243,7 +244,7 @@ export const releaseResource = async (req, res) => {
 export const getResourceAnalytics = async (req, res) => {
   try {
     let hospitalId = req.query.hospitalId;
-    if (!hospitalId && req.user?.role === "hospital-admin") {
+    if (!hospitalId && isHospitalAdminUser(req.user)) {
       hospitalId = await resolveHospitalId(req);
     }
 

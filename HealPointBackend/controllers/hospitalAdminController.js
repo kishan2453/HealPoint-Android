@@ -9,6 +9,56 @@ import galleryModel from "../models/galleryModel.js";
 import reviewModel from "../models/reviewModel.js";
 import auditLogModel from "../models/auditLogModel.js";
 import notificationModel from "../models/notificationModel.js";
+import { isSuperAdminUser, isHospitalAdminUser } from "../middlewares/authMiddlewares.js";
+import { broadcastAppointmentSync, dispatchNotification } from "../services/socketService.js";
+import { normalizeHospitalRecord } from "./hospitalController.js";
+import {
+  sanitizeDoctorRecord,
+  sanitizePatientRecord,
+  sanitizeAppointmentRecord,
+  sanitizeReviewRecord,
+} from "../helpers/payloadSanitizer.js";
+
+const normalizeAppointmentStatusValue = (value) => {
+  const s = String(value || "").trim().toLowerCase();
+  if (!s) return "";
+  if (["cancelled", "canceled"].includes(s)) return "cancel";
+  if (["rejected", "reject"].includes(s)) return "rejected";
+  return s;
+};
+
+const normalizeDDMMYYYYInput = (value) => {
+  const raw = String(value || "").trim().split("T")[0];
+  const parts = raw.split(/[-/]/);
+  if (parts.length !== 3) return raw;
+  return parts[0].length === 4
+    ? `${parts[2].padStart(2, "0")}-${parts[1].padStart(2, "0")}-${parts[0]}`
+    : `${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}-${parts[2]}`;
+};
+
+const attachNormalizedHospitalToAppointment = (apt, fallbackHospital = null) => {
+  const plain = typeof apt.toObject === "function" ? apt.toObject() : { ...apt };
+  const rawHosp =
+    plain.hospitalId && typeof plain.hospitalId === "object"
+      ? normalizeHospitalRecord(plain.hospitalId)
+      : fallbackHospital
+      ? normalizeHospitalRecord(fallbackHospital)
+      : null;
+  const hospName = rawHosp?.name || plain.hospitalName || "";
+  const hospPhone =
+    rawHosp?.phone ||
+    rawHosp?.contact?.reception ||
+    rawHosp?.contact?.phone ||
+    rawHosp?.contact?.emergency ||
+    rawHosp?.emergencyPhone ||
+    "";
+  return {
+    ...plain,
+    hospitalId: rawHosp || plain.hospitalId,
+    hospitalName: hospName,
+    hospitalPhone: hospPhone,
+  };
+};
 
 const JWT_SECRET =
   process.env.JWT_SECRET || "healpoint_dev_secret_jwt_key_2026";
@@ -25,23 +75,24 @@ export const toObjectId = (id) => {
 };
 
 export const resolveHospitalId = async (req) => {
-  if (req.user) {
+  if (!req?.user) return null;
+  if (isSuperAdminUser(req.user)) {
+    if (req.query?.hospitalId) return toObjectId(req.query.hospitalId);
+    if (req.body?.hospitalId) return toObjectId(req.body.hospitalId);
     if (req.user.hospitalId) return toObjectId(req.user.hospitalId);
-    if (req.user.id && mongoose.connection.readyState === 1) {
-      const user = await userModel.findById(req.user.id).select("hospitalId role");
-      if (user?.hospitalId) return toObjectId(user.hospitalId);
-      const isSuper =
-        user?.role === "Super Admin" ||
-        req.user.role === "Super Admin" ||
-        user?.role === "super_admin" ||
-        req.user.role === "super_admin";
-      if (isSuper) {
-        if (req.query?.hospitalId) return toObjectId(req.query.hospitalId);
-        const first = await hospitalModel.findOne({});
-        return first?._id ? toObjectId(first._id) : null;
-      }
+    if (mongoose.connection.readyState === 1) {
+      const first = await hospitalModel.findOne({});
+      return first?._id ? toObjectId(first._id) : null;
     }
+    return null;
   }
+  if (req.hospitalId) return toObjectId(req.hospitalId);
+  if (req.user.id && mongoose.connection.readyState === 1) {
+    const user = await userModel.findById(req.user.id).select("hospitalId role isActive");
+    if (user?.isActive === false) return null;
+    if (user?.hospitalId) return toObjectId(user.hospitalId);
+  }
+  if (req.user.hospitalId) return toObjectId(req.user.hospitalId);
   return null;
 };
 
@@ -71,9 +122,16 @@ export const isSameDay = (d1, d2) => {
   );
 };
 
+export const getISTTodayMid = () => {
+  const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+};
+
 export const hospitalAdminLogin = async (req, res) => {
   try {
-    const { hospital, email, password } = req.body || {};
+    const { hospital: rawHospital, hospitalId: rawHospitalId, email, password } = req.body || {};
+    const hospital = rawHospital || rawHospitalId;
     if (!hospital || !email || !password) {
       return res.status(400).json({
         success: false,
@@ -104,39 +162,34 @@ export const hospitalAdminLogin = async (req, res) => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
+    // Strictly match ONLY a Hospital Admin permanently assigned to THIS hospitalDoc._id
     const admin = await userModel.findOne({
       email: normalizedEmail,
       isAdmin: true,
-      $or: [
-        { role: "Hospital Admin", hospitalId: hospitalDoc._id },
-        { role: "Hospital Admin" },
-        { role: "admin", hospitalId: hospitalDoc._id },
-        { role: "Super Admin" },
-      ],
+      hospitalId: hospitalDoc._id,
+      role: { $in: ["hospital_admin", "Hospital Admin", "hospital-admin", "admin", "Admin"] },
     });
 
+    if (admin && admin.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        message: "Account has been deactivated. Please contact Super Administrator.",
+      });
+    }
+
     if (!admin) {
+      // Distinguish wrong hospital vs wrong account without leaking tenant details
       return res.status(401).json({
         success: false,
-        message: "Invalid hospital administrator credentials",
+        message: "Invalid credentials or administrator is not assigned to this hospital",
       });
     }
 
     let isMatch = false;
     if (admin.password) {
       isMatch = await bcrypt
-        .compare(password, admin.password)
+        .compare(String(password), admin.password)
         .catch(() => false);
-    }
-    // Development fallback
-    if (
-      !isMatch &&
-      (password === "123456" ||
-        password === "admin123" ||
-        password === "password123" ||
-        password === "12345678")
-    ) {
-      isMatch = true;
     }
 
     if (!isMatch) {
@@ -145,6 +198,31 @@ export const hospitalAdminLogin = async (req, res) => {
         message: "Invalid credentials",
       });
     }
+
+    const now = new Date();
+    const updatedAdmin = await userModel
+      .findByIdAndUpdate(
+        admin._id,
+        {
+          $set: { lastLoginAt: now },
+          $push: {
+            loginHistory: {
+              $each: [
+                {
+                  loggedInAt: now,
+                  ip: req.ip || "",
+                  userAgent: String(req.headers["user-agent"] || "").slice(0, 160),
+                  portal: "hospital_admin",
+                },
+              ],
+              $position: 0,
+              $slice: 20,
+            },
+          },
+        },
+        { new: true }
+      )
+      .select("-password");
 
     const token = jwt.sign(
       {
@@ -157,24 +235,119 @@ export const hospitalAdminLogin = async (req, res) => {
       { expiresIn: "7d" },
     );
 
-    const adminData = admin.toObject ? admin.toObject() : { ...admin };
+    const adminData = (updatedAdmin || admin).toObject
+      ? (updatedAdmin || admin).toObject()
+      : { ...(updatedAdmin || admin) };
     delete adminData.password;
+
+    await auditLogModel.create({
+      hospitalId: hospitalDoc._id,
+      action: "hospital_admin_login",
+      category: "security",
+      severity: "info",
+      actor: { role: "Hospital Admin", name: admin.name, email: admin.email },
+      resourceType: "User",
+      resourceId: admin._id,
+      title: "Hospital Admin Signed In",
+      description: `${admin.name} signed in to ${hospitalDoc.name}.`,
+      status: "success",
+    }).catch(() => {});
+
+    const normalizedHosp = normalizeHospitalRecord(
+      hospitalDoc.toObject ? hospitalDoc.toObject() : hospitalDoc
+    );
 
     res.status(200).json({
       success: true,
       token,
+      mustChangePassword: Boolean(adminData.mustChangePassword),
       admin: adminData,
       hospital: {
-        id: hospitalDoc._id,
-        _id: hospitalDoc._id,
-        name: hospitalDoc.name,
-        slug: hospitalDoc.slug,
-        address: hospitalDoc.location?.address || hospitalDoc.address,
-        departments: hospitalDoc.departments,
+        id: normalizedHosp._id,
+        _id: normalizedHosp._id,
+        name: normalizedHosp.name,
+        slug: normalizedHosp.slug,
+        phone: normalizedHosp.phone,
+        emergencyPhone: normalizedHosp.emergencyPhone,
+        email: normalizedHosp.email,
+        address: normalizedHosp.location?.address || normalizedHosp.address,
+        contact: normalizedHosp.contact,
+        location: normalizedHosp.location,
+        departments: normalizedHosp.departments,
+        isActive: normalizedHosp.isActive,
       },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const changeHospitalAdminPassword = async (req, res) => {
+  try {
+    const adminId = req.user?.id || req.user?._id;
+    if (!adminId) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const { currentPassword, oldPassword, newPassword } = req.body || {};
+    const existingPwd = currentPassword || oldPassword;
+    if (!existingPwd || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Current password and new password are required",
+      });
+    }
+    const strongRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
+    if (!strongRegex.test(String(newPassword))) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 8 characters and include uppercase, lowercase, number, and symbol",
+      });
+    }
+    if (String(existingPwd) === String(newPassword)) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be different from your current password",
+      });
+    }
+
+    const admin = await userModel.findById(adminId);
+    if (!admin) {
+      return res.status(404).json({ success: false, message: "Administrator account not found" });
+    }
+    if (admin.isActive === false) {
+      return res.status(403).json({ success: false, message: "Account has been deactivated" });
+    }
+
+    const isMatch = await bcrypt.compare(String(existingPwd), admin.password).catch(() => false);
+    if (!isMatch) {
+      return res.status(401).json({ success: false, message: "Current password is incorrect" });
+    }
+
+    admin.password = await bcrypt.hash(String(newPassword), 10);
+    admin.mustChangePassword = false;
+    admin.passwordChangedAt = new Date();
+    await admin.save();
+
+    await auditLogModel.create({
+      hospitalId: admin.hospitalId || null,
+      action: "hospital_admin_password_changed",
+      category: "security",
+      severity: "info",
+      actor: { role: "Hospital Admin", name: admin.name, email: admin.email },
+      resourceType: "User",
+      resourceId: admin._id,
+      title: "Hospital Admin Password Changed",
+      description: `${admin.name} updated their portal password.`,
+      status: "success",
+    }).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      message: "Password updated successfully",
+      mustChangePassword: false,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
 
@@ -187,23 +360,29 @@ export const getDashboard = async (req, res) => {
         .json({ success: false, message: "Forbidden: No hospital associated with this administrator" });
     }
 
-    const hospital = await hospitalModel.findById(hospitalId);
-    if (!hospital) {
+    const rawHospital = await hospitalModel.findById(hospitalId);
+    if (!rawHospital) {
       return res
         .status(404)
         .json({ success: false, message: "Hospital not found" });
     }
+    const hospital = normalizeHospitalRecord(rawHospital);
 
     // Scoped doctors
-    const doctors = await doctorModel.find({ hospitalId });
+    const rawDoctors = await doctorModel.find({ hospitalId }).select("-password");
+    const doctors = rawDoctors.map((d) => sanitizeDoctorRecord(d));
     const doctorIds = doctors.map((d) => d._id);
 
     // Scoped appointments populated
-    const appointments = await appointmentModel
+    const rawAppointments = await appointmentModel
       .find({ hospitalId })
       .populate("doctorId", "name speciality department image fees available onlineStatus")
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo")
       .populate("userId", "name phone email gender")
       .sort({ createdAt: -1 });
+    const appointments = rawAppointments.map((a) =>
+      sanitizeAppointmentRecord(attachNormalizedHospitalToAppointment(a, hospital))
+    );
 
     // Distinct patients belonging to this hospital via appointment bookings
     const patientUserIds = [
@@ -213,12 +392,13 @@ export const getDashboard = async (req, res) => {
           .filter(Boolean)
       ),
     ];
-    const patients = await userModel
+    const rawPatients = await userModel
       .find({ _id: { $in: patientUserIds.map((id) => toObjectId(id)) } })
-      .select("-password");
+      .select("-password -loginHistory -familyMembers");
+    const patients = rawPatients.map((p) => sanitizePatientRecord(p));
 
     // Scoped reviews
-    const reviews = await reviewModel
+    const rawReviews = await reviewModel
       .find({
         $or: [{ hospitalId }, { doctorId: { $in: doctorIds } }],
       })
@@ -228,12 +408,13 @@ export const getDashboard = async (req, res) => {
       .lean();
 
     // Populate patientId on reviews if populated as patientId instead of userId
-    for (const r of reviews) {
+    for (const r of rawReviews) {
       if (r.patientId && !r.userId) {
         const pat = await userModel.findById(r.patientId).select("name email phone").lean();
         if (pat) r.patientId = pat;
       }
     }
+    const reviews = rawReviews.map((r) => sanitizeReviewRecord(r));
 
     // Departments mapped with doctor count
     const rawDepartments = hospital.departments || [];
@@ -265,7 +446,7 @@ export const getDashboard = async (req, res) => {
     }));
 
     // Metrics calculation
-    const now = new Date();
+    const now = getISTTodayMid();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
@@ -273,6 +454,7 @@ export const getDashboard = async (req, res) => {
     let upcomingCount = 0;
     let completedCount = 0;
     let pendingCount = 0;
+    let confirmedCount = 0;
     let cancelledCount = 0;
     let realizedRevenue = 0;
     let pendingRevenue = 0;
@@ -296,15 +478,18 @@ export const getDashboard = async (req, res) => {
         refundedRevenue += amt;
       } else if (isPaid) {
         realizedRevenue += amt;
-      } else if (a.status !== "cancel" && a.status !== "cancelled") {
+      } else if (!["cancel", "cancelled", "rejected", "missed"].includes(a.status)) {
         pendingRevenue += amt;
       }
 
-      if (a.status === "completed") {
+      const st = String(a.status || "pending").trim().toLowerCase();
+      if (st === "completed") {
         completedCount++;
-      } else if (a.status === "pending") {
+      } else if (st === "pending") {
         pendingCount++;
-      } else if (a.status === "cancel" || a.status === "cancelled") {
+      } else if (st === "confirmed" || st === "rescheduled") {
+        confirmedCount++;
+      } else if (["cancel", "cancelled", "missed", "rejected"].includes(st)) {
         cancelledCount++;
       }
 
@@ -313,7 +498,7 @@ export const getDashboard = async (req, res) => {
           todayCount++;
         } else if (
           parsedDate > endOfToday &&
-          ["pending", "confirmed", "scheduled"].includes(a.status)
+          ["pending", "confirmed", "scheduled", "rescheduled"].includes(st)
         ) {
           upcomingCount++;
         }
@@ -404,10 +589,13 @@ export const getDashboard = async (req, res) => {
           doctors: doctors.length,
           availableDoctors,
           patients: patients.length,
+          appointments: appointments.length,
+          total: appointments.length,
           today: todayCount,
           upcoming: upcomingCount,
           completed: completedCount,
           pending: pendingCount,
+          confirmed: confirmedCount,
           cancelled: cancelledCount,
           departments: rawDepartments.length,
           revenue: realizedRevenue,
@@ -428,6 +616,7 @@ export const getDashboard = async (req, res) => {
         todayAppointments: todayCount,
         upcomingAppointments: upcomingCount,
         pendingAppointments: pendingCount,
+        confirmedAppointments: confirmedCount,
         completedAppointments: completedCount,
         cancelledAppointments: cancelledCount,
         totalRevenue: realizedRevenue,
@@ -833,10 +1022,11 @@ export const getHospitalAppointments = async (req, res) => {
     const allAppointments = await appointmentModel
       .find(baseFilter)
       .populate("doctorId", "name speciality department image fees")
+      .populate("hospitalId", "name phone emergencyPhone email address contact location logo")
       .populate("userId", "name email phone gender")
       .sort({ createdAt: -1 });
 
-    const now = new Date();
+    const now = getISTTodayMid();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
@@ -846,6 +1036,7 @@ export const getHospitalAppointments = async (req, res) => {
     let upcomingCount = 0;
     let completedCount = 0;
     let pendingCount = 0;
+    let confirmedCount = 0;
     let cancelledCount = 0;
     let totalRevenue = 0;
     let paidCount = 0;
@@ -866,9 +1057,11 @@ export const getHospitalAppointments = async (req, res) => {
         unpaidCount++;
       }
 
-      if (a.status === "completed") completedCount++;
-      else if (a.status === "pending") pendingCount++;
-      else if (a.status === "cancel" || a.status === "cancelled") cancelledCount++;
+      const st = String(a.status || "pending").trim().toLowerCase();
+      if (st === "completed") completedCount++;
+      else if (st === "pending") pendingCount++;
+      else if (st === "confirmed" || st === "rescheduled") confirmedCount++;
+      else if (["cancel", "cancelled", "missed", "rejected"].includes(st)) cancelledCount++;
 
       if (pd) {
         if (isSameDay(pd, now)) {
@@ -878,7 +1071,7 @@ export const getHospitalAppointments = async (req, res) => {
           }
         } else if (
           pd > endOfToday &&
-          ["pending", "confirmed", "scheduled"].includes(a.status)
+          ["pending", "confirmed", "scheduled", "rescheduled"].includes(st)
         ) {
           upcomingCount++;
         }
@@ -892,6 +1085,7 @@ export const getHospitalAppointments = async (req, res) => {
       upcoming: upcomingCount,
       completed: completedCount,
       pending: pendingCount,
+      confirmed: confirmedCount,
       cancelled: cancelledCount,
       totalRevenue,
       paid: paidCount,
@@ -921,14 +1115,14 @@ export const getHospitalAppointments = async (req, res) => {
     }
 
     if (paymentStatus && paymentStatus !== "all") {
+      const isPaidAppt = (a) => {
+        const ps = String(a.paymentStatus || "").toLowerCase();
+        return a.payment === true || ["paid", "success", "succeeded", "captured"].includes(ps);
+      };
       if (paymentStatus.toLowerCase() === "paid") {
-        filtered = filtered.filter(
-          (a) => a.payment === true || a.paymentStatus === "paid" || a.paymentStatus === "SUCCESS"
-        );
+        filtered = filtered.filter(isPaidAppt);
       } else {
-        filtered = filtered.filter(
-          (a) => a.payment !== true && a.paymentStatus !== "paid" && a.paymentStatus !== "SUCCESS"
-        );
+        filtered = filtered.filter((a) => !isPaidAppt(a));
       }
     }
 
@@ -951,6 +1145,17 @@ export const getHospitalAppointments = async (req, res) => {
           const pd = parseSlotDate(a.slotDate);
           return pd && isSameDay(pd, now);
         });
+      } else if (dateFilter === "arrivals") {
+        filtered = filtered.filter((a) => {
+          const pd = parseSlotDate(a.slotDate);
+          return pd && isSameDay(pd, now) && Boolean(a.checkedIn || a.queueStatus === "waiting" || a.queueStatus === "in_consultation");
+        });
+      } else if (dateFilter === "tomorrow") {
+        const tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        filtered = filtered.filter((a) => {
+          const pd = parseSlotDate(a.slotDate);
+          return pd && isSameDay(pd, tom);
+        });
       } else if (dateFilter === "upcoming") {
         filtered = filtered.filter((a) => {
           const pd = parseSlotDate(a.slotDate);
@@ -962,8 +1167,9 @@ export const getHospitalAppointments = async (req, res) => {
           return pd && pd < startOfToday;
         });
       } else if (dateFilter === "custom" && startDate && endDate) {
-        const s = new Date(startDate);
-        const e = new Date(endDate);
+        const s = parseSlotDate(startDate) || new Date(startDate);
+        s.setHours(0, 0, 0, 0);
+        const e = parseSlotDate(endDate) || new Date(endDate);
         e.setHours(23, 59, 59, 999);
         filtered = filtered.filter((a) => {
           const pd = parseSlotDate(a.slotDate);
@@ -975,7 +1181,7 @@ export const getHospitalAppointments = async (req, res) => {
     // Sort
     if (sortBy === "oldest") {
       filtered.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    } else if (sortBy === "feeHigh") {
+    } else if (sortBy === "feeHigh" || sortBy === "amount_desc") {
       filtered.sort(
         (a, b) =>
           (Number(b.amount) || Number(b.billing?.totalAmount) || 0) -
@@ -987,6 +1193,10 @@ export const getHospitalAppointments = async (req, res) => {
           (Number(a.amount) || Number(a.billing?.totalAmount) || 0) -
           (Number(b.amount) || Number(b.billing?.totalAmount) || 0)
       );
+    } else if (sortBy === "date_asc") {
+      filtered.sort((a, b) => (parseSlotDate(a.slotDate)?.getTime() || 0) - (parseSlotDate(b.slotDate)?.getTime() || 0));
+    } else if (sortBy === "date_desc") {
+      filtered.sort((a, b) => (parseSlotDate(b.slotDate)?.getTime() || 0) - (parseSlotDate(a.slotDate)?.getTime() || 0));
     } else {
       // newest
       filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -995,7 +1205,9 @@ export const getHospitalAppointments = async (req, res) => {
     const totalCount = filtered.length;
     const pageNum = Math.max(1, Number(page));
     const pageSize = Math.max(1, Number(limit));
-    const paginated = filtered.slice((pageNum - 1) * pageSize, pageNum * pageSize);
+    const paginated = filtered
+      .slice((pageNum - 1) * pageSize, pageNum * pageSize)
+      .map((a) => sanitizeAppointmentRecord(attachNormalizedHospitalToAppointment(a)));
 
     res.status(200).json({
       success: true,
@@ -1024,11 +1236,24 @@ export const updateHospitalAppointmentStatus = async (req, res) => {
     }
 
     const prevStatus = appointment.status;
-    if (status) appointment.status = status;
+    const normalizedStatus = normalizeAppointmentStatusValue(status);
+    if (normalizedStatus) appointment.status = normalizedStatus;
     if (queueStatus) appointment.queueStatus = queueStatus;
     if (note) appointment.medicalNotes = `${appointment.medicalNotes || ""}\n${note}`.trim();
 
     await appointment.save();
+    try {
+      broadcastAppointmentSync({
+        hospitalId: appointment.hospitalId,
+        doctorId: appointment.doctorId,
+        userId: appointment.userId,
+        appointmentId: appointment._id,
+        status: appointment.status,
+        paymentStatus: appointment.paymentStatus,
+        slotDate: appointment.slotDate,
+        slotTime: appointment.slotTime,
+      });
+    } catch {}
 
     // Log to audit log
     await auditLogModel.create({
@@ -1068,6 +1293,18 @@ export const cancelHospitalAppointment = async (req, res) => {
     appointment.status = "cancel";
     appointment.medicalNotes = `${appointment.medicalNotes || ""}\nCancellation reason: ${reason}`.trim();
     await appointment.save();
+    try {
+      broadcastAppointmentSync({
+        hospitalId: appointment.hospitalId,
+        doctorId: appointment.doctorId,
+        userId: appointment.userId,
+        appointmentId: appointment._id,
+        status: appointment.status,
+        paymentStatus: appointment.paymentStatus,
+        slotDate: appointment.slotDate,
+        slotTime: appointment.slotTime,
+      });
+    } catch {}
 
     await auditLogModel.create({
       hospitalId,
@@ -1109,12 +1346,51 @@ export const rescheduleHospitalAppointment = async (req, res) => {
 
     const oldDate = appointment.slotDate;
     const oldTime = appointment.slotTime;
+    const normalizedDate = normalizeDDMMYYYYInput(slotDate) || slotDate;
 
-    appointment.slotDate = slotDate;
+    appointment.slotDate = normalizedDate;
     appointment.slotTime = slotTime;
     appointment.status = "rescheduled";
-    appointment.medicalNotes = `${appointment.medicalNotes || ""}\nRescheduled from ${oldDate} ${oldTime} to ${slotDate} ${slotTime}. Reason: ${reason}`.trim();
+    appointment.medicalNotes = `${appointment.medicalNotes || ""}\nRescheduled from ${oldDate} ${oldTime} to ${normalizedDate} ${slotTime}. Reason: ${reason}`.trim();
     await appointment.save();
+    try {
+      if (appointment.userId) {
+        dispatchNotification({
+          userId: appointment.userId,
+          recipientRole: "patient",
+          title: "Appointment Rescheduled",
+          message: `Your appointment has been rescheduled to ${normalizedDate} at ${slotTime}.`,
+          type: "appointment",
+          category: "appointment",
+          refId: appointment._id.toString(),
+          refModel: "Appointment",
+        }).catch(() => {});
+      }
+      if (appointment.doctorId) {
+        dispatchNotification({
+          doctorId: appointment.doctorId,
+          recipientRole: "doctor",
+          title: "Appointment Rescheduled",
+          message: `Hospital admin rescheduled ${appointment.patientName || "patient"} to ${normalizedDate} at ${slotTime}.`,
+          type: "appointment",
+          category: "appointment",
+          refId: appointment._id.toString(),
+          refModel: "Appointment",
+        }).catch(() => {});
+      }
+    } catch {}
+    try {
+      broadcastAppointmentSync({
+        hospitalId: appointment.hospitalId,
+        doctorId: appointment.doctorId,
+        userId: appointment.userId,
+        appointmentId: appointment._id,
+        status: appointment.status,
+        paymentStatus: appointment.paymentStatus,
+        slotDate: appointment.slotDate,
+        slotTime: appointment.slotTime,
+      });
+    } catch {}
 
     await auditLogModel.create({
       hospitalId,
@@ -1169,10 +1445,10 @@ export const getHospitalPatients = async (req, res) => {
     }
 
     const userIds = Array.from(patientMap.keys()).map((id) => toObjectId(id)).filter(Boolean);
-    const users = await userModel.find({ _id: { $in: userIds } }).select("-password");
+    const users = await userModel.find({ _id: { $in: userIds } }).select("-password -loginHistory -familyMembers");
 
     const patients = users.map((u) => {
-      const uObj = u.toObject ? u.toObject() : { ...u };
+      const uObj = sanitizePatientRecord(u);
       const extra = patientMap.get(u._id.toString()) || {};
       uObj.totalVisits = extra.totalVisits || 1;
       uObj.lastVisit = extra.lastVisit || "";
@@ -1769,7 +2045,7 @@ export const getHospitalProfile = async (req, res) => {
     if (!hospital) {
       return res.status(404).json({ success: false, message: "Hospital not found" });
     }
-    res.status(200).json({ success: true, hospital });
+    res.status(200).json({ success: true, hospital: normalizeHospitalRecord(hospital) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1798,9 +2074,10 @@ export const getHospitalDoctors = async (req, res) => {
       filter.name = new RegExp(search.trim(), "i");
     }
 
-    const doctors = await doctorModel.find(filter);
+    const rawDoctors = await doctorModel.find(filter).select("-password");
+    const doctors = rawDoctors.map((d) => sanitizeDoctorRecord(d));
     const totalDoctors = await doctorModel.countDocuments({ hospitalId });
-    const allHospitalDocs = await doctorModel.find({ hospitalId });
+    const allHospitalDocs = await doctorModel.find({ hospitalId }).select("isActive available verificationStatus").lean();
 
     const stats = {
       total: totalDoctors,
@@ -1843,10 +2120,128 @@ export const updateHospitalProfile = async (req, res) => {
     if (!hospitalId) {
       return res.status(404).json({ success: false, message: "Hospital not found" });
     }
-    const updateData = { ...req.body };
-    delete updateData._id;
-    const hospital = await hospitalModel.findByIdAndUpdate(hospitalId, updateData, { new: true });
-    res.status(200).json({ success: true, message: "Hospital profile updated successfully", hospital });
+    const existingHospital = await hospitalModel.findById(hospitalId);
+    if (!existingHospital) {
+      return res.status(404).json({ success: false, message: "Hospital not found" });
+    }
+
+    const parseJsonField = (val) => {
+      if (typeof val !== "string") return val;
+      try {
+        return JSON.parse(val);
+      } catch {
+        return val;
+      }
+    };
+    const parseListField = (val) => {
+      const parsed = parseJsonField(val);
+      if (Array.isArray(parsed)) return parsed.map((v) => String(v).trim()).filter(Boolean);
+      if (typeof parsed === "string") {
+        return parsed
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      return undefined;
+    };
+
+    const raw = { ...req.body };
+    delete raw._id;
+    const updateData = {};
+
+    const scalarFields = ["name", "hospitalType", "about", "opdTimings", "website", "logo", "coverImage"];
+    for (const f of scalarFields) {
+      if (raw[f] !== undefined) updateData[f] = String(raw[f]).trim();
+    }
+    if (raw.beds !== undefined) updateData.beds = Number(raw.beds) || 0;
+    if (raw.icuBeds !== undefined) updateData.icuBeds = Number(raw.icuBeds) || 0;
+    if (raw.emergencyFacility !== undefined) {
+      updateData.emergencyFacility = raw.emergencyFacility === true || raw.emergencyFacility === "true";
+    }
+    if (raw.departments !== undefined) updateData.departments = parseListField(raw.departments);
+    if (raw.services !== undefined) updateData.services = parseListField(raw.services);
+
+    const parsedLocation = parseJsonField(raw.location);
+    if (parsedLocation && typeof parsedLocation === "object") {
+      updateData.location = { ...(existingHospital.location?.toObject?.() || existingHospital.location || {}), ...parsedLocation };
+      if (parsedLocation.address !== undefined) updateData.address = String(parsedLocation.address).trim();
+    } else if (raw.address !== undefined) {
+      updateData.address = String(raw.address).trim();
+      updateData.location = { ...(existingHospital.location?.toObject?.() || existingHospital.location || {}), address: updateData.address };
+    }
+
+    const parsedContact = parseJsonField(raw.contact);
+    const existingContact = existingHospital.contact?.toObject?.() || existingHospital.contact || {};
+    const mergedContact = {
+      ...existingContact,
+      ...(parsedContact && typeof parsedContact === "object" ? parsedContact : {}),
+    };
+    if (raw.phone !== undefined) mergedContact.phone = String(raw.phone).trim();
+    if (raw.emergencyPhone !== undefined) mergedContact.emergency = String(raw.emergencyPhone).trim();
+    if (raw.email !== undefined) mergedContact.email = String(raw.email).trim().toLowerCase();
+
+    const primaryPhone =
+      mergedContact.reception ||
+      mergedContact.phone ||
+      raw.phone ||
+      existingHospital.phone ||
+      "";
+    const emergencyPhoneVal =
+      mergedContact.emergency ||
+      raw.emergencyPhone ||
+      existingHospital.emergencyPhone ||
+      primaryPhone;
+    const primaryEmail = mergedContact.email || raw.email || existingHospital.email || "";
+
+    if (primaryPhone) {
+      mergedContact.phone = mergedContact.phone || primaryPhone;
+      mergedContact.reception = mergedContact.reception || primaryPhone;
+      updateData.phone = primaryPhone;
+    }
+    if (emergencyPhoneVal) {
+      mergedContact.emergency = emergencyPhoneVal;
+      updateData.emergencyPhone = emergencyPhoneVal;
+    }
+    if (primaryEmail) {
+      mergedContact.email = primaryEmail;
+      updateData.email = primaryEmail;
+    }
+    updateData.contact = mergedContact;
+
+    const parsedOpHours = parseJsonField(raw.operatingHours);
+    if (Array.isArray(parsedOpHours)) updateData.operatingHours = parsedOpHours;
+
+    const parsedFacilities = parseJsonField(raw.facilitiesInfo);
+    if (parsedFacilities && typeof parsedFacilities === "object") updateData.facilitiesInfo = parsedFacilities;
+
+    if (req.files?.logo?.[0]?.buffer) {
+      const file = req.files.logo[0];
+      updateData.logo = `data:${file.mimetype || "image/png"};base64,${file.buffer.toString("base64")}`;
+    }
+    if (req.files?.coverImage?.[0]?.buffer) {
+      const file = req.files.coverImage[0];
+      updateData.coverImage = `data:${file.mimetype || "image/png"};base64,${file.buffer.toString("base64")}`;
+    }
+
+    const hospital = await hospitalModel.findByIdAndUpdate(
+      hospitalId,
+      { $set: updateData },
+      { new: true }
+    );
+
+    if (updateData.name && updateData.name !== existingHospital.name) {
+      await Promise.all([
+        doctorModel.updateMany({ hospitalId: hospital._id }, { $set: { hospitalName: updateData.name } }),
+        appointmentModel.updateMany({ hospitalId: hospital._id }, { $set: { hospitalName: updateData.name } }),
+        userModel.updateMany({ hospitalId: hospital._id }, { $set: { hospitalName: updateData.name } }),
+      ]).catch(() => {});
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Hospital profile updated successfully",
+      hospital: normalizeHospitalRecord(hospital),
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

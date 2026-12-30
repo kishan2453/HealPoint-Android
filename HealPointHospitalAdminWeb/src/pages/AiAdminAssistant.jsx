@@ -31,7 +31,7 @@ export default function AiAdminAssistant() {
 
     try {
       setLoading(true);
-      const res = await api.post("/ai-assistant/query", { query: q });
+      const res = await api.post("/api/v1/ai-assistant/query", { query: q });
       if (res.data?.success) {
         setResult(res.data);
       }

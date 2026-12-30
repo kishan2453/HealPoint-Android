@@ -18,6 +18,51 @@ export function doctorHospital(doctor: Doctor): Hospital | undefined {
   return doctor.hospitalId && typeof doctor.hospitalId === 'object' ? doctor.hospitalId : undefined;
 }
 
+const isPlaceholderPhone = (value?: string): boolean => {
+  const s = String(value || '').trim();
+  if (!s) return true;
+  return /^\+?91[\s-]?0{4,}/.test(s) || /^0{5,}/.test(s);
+};
+
+const pickValidPhone = (...values: Array<string | undefined>): string => {
+  for (const val of values) {
+    const trimmed = String(val || '').trim();
+    if (trimmed && !isPlaceholderPhone(trimmed)) return trimmed;
+  }
+  return '';
+};
+
+/** Canonical hospital phone helper covering both normalized `contact` and top-level DB fields. */
+export function hospitalPhoneNumber(hospital?: Partial<Hospital> | null): string {
+  if (!hospital || typeof hospital !== 'object') return '';
+  return pickValidPhone(
+    hospital.contact?.reception,
+    hospital.contact?.phone,
+    hospital.phone,
+    hospital.contact?.emergency,
+    hospital.emergencyPhone
+  );
+}
+
+/** Hospital email helper preferring authoritative email over legacy contact fields. */
+export function hospitalEmailAddress(hospital?: Partial<Hospital> | null): string {
+  if (!hospital || typeof hospital !== 'object') return '';
+  const candidates = [hospital.email, hospital.contact?.email]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !/demo\.healpoint\.example\.com$/i.test(v));
+  return candidates[0] || '';
+}
+
+/** Hospital/clinic phone for a doctor from populated hospital, top-level field, or clinicInfo. */
+export function doctorHospitalPhone(doctor: Doctor): string {
+  const hospital = doctorHospital(doctor);
+  return pickValidPhone(
+    hospitalPhoneNumber(hospital),
+    (doctor as { hospitalPhone?: string }).hospitalPhone,
+    doctor.clinicInfo?.phone
+  );
+}
+
 /** Hospital/clinic name for a doctor, matching the rest of the app's fallbacks. */
 export function doctorHospitalName(doctor: Doctor): string {
   const hospital = doctorHospital(doctor);

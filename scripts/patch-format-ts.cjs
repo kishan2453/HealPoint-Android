@@ -342,3 +342,4 @@ export function cleanDuplicateDoctorTitle(text?: string | null): string {
 
 fs.writeFileSync(formatPath, newFormatCode, 'utf8');
 console.log('✓ Successfully upgraded lib/format.ts');
+

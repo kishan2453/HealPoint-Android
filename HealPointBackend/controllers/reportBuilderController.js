@@ -49,7 +49,7 @@ export const generateReport = async (req, res) => {
       format = "json",
     } = req.body;
 
-    const targetHospital = hospitalId || req.user?.hospitalId;
+    const targetHospital = req.hospitalId || req.user?.hospitalId || hospitalId;
     const { start, end } = parseDateRange(dateRangePreset, customStartDate, customEndDate);
 
     let rows = [];

@@ -108,6 +108,7 @@ export interface User {
   // Doctor portal context (populated for doctors via /doctor/login).
   hospitalId?: string;
   hospitalName?: string;
+  hospitalPhone?: string;
   isAdmin?: boolean;
   isActive?: boolean;
   authProvider?: "password" | "google" | "both";
@@ -152,6 +153,11 @@ export interface Hospital {
   logo?: string;
   coverImage?: string;
   about?: string;
+  address?: string;
+  phone?: string;
+  emergencyPhone?: string;
+  email?: string;
+  website?: string;
   location?: HospitalLocation;
   contact?: HospitalContact;
   departments?: string[];
@@ -1487,6 +1493,7 @@ export interface AvailableSlotsResponse {
 
 export interface BookAppointmentPayload {
   doctorId: string;
+  hospitalId?: string;
   slotDate: string; // DD-MM-YYYY
   slotTime: string; // "09:00 AM"
   paymentMethod?: PaymentMethod;
@@ -1804,7 +1811,8 @@ export type AppointmentStatus =
   | "completed"
   | "cancel"
   | "rescheduled"
-  | "missed";
+  | "missed"
+  | "rejected";
 
 export type ConsultationType = "clinic" | "video";
 export type ConsultationMode = "scheduled" | "instant";

@@ -141,54 +141,107 @@ export function useAppointments() {
       }
     });
 
+    // Lightweight polling fallback for serverless production (no persistent Socket.IO)
+    const pollId = setInterval(() => {
+      load();
+    }, 25000);
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(pollId);
       unsubscribeAppt();
       unsubscribeQueue();
     };
   }, [load, userId]);
 
+  // Accurate Asia/Kolkata IST date classification
+  const getTodayIST = (): { dateStr: string; timestamp: number } => {
+    try {
+      const formatter = new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+      const parts = formatter.formatToParts(new Date());
+      const day = parts.find((p) => p.type === "day")?.value || "01";
+      const month = parts.find((p) => p.type === "month")?.value || "01";
+      const year = parts.find((p) => p.type === "year")?.value || "2026";
+      const dateStr = `${day}-${month}-${year}`;
+      const timestamp = new Date(Number(year), Number(month) - 1, Number(day)).getTime();
+      return { dateStr, timestamp };
+    } catch {
+      const d = new Date();
+      const day = String(d.getDate()).padStart(2, "0");
+      const month = String(d.getMonth() + 1).padStart(2, "0");
+      const dateStr = `${day}-${month}-${d.getFullYear()}`;
+      const timestamp = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      return { dateStr, timestamp };
+    }
+  };
+
+  const { dateStr: todayStr, timestamp: todayStartMs } = getTodayIST();
+
   const today = appointments
     .filter(
       (appointment) =>
         UPCOMING_STATUSES.includes(appointment.status) &&
-        appointment.slotDate === todayKey(),
+        appointment.slotDate === todayStr,
     )
     .sort((a, b) => (a.slotTime || "").localeCompare(b.slotTime || ""));
 
   const todayAll = appointments
-    .filter((appointment) => appointment.slotDate === todayKey())
+    .filter((appointment) => appointment.slotDate === todayStr)
     .sort((a, b) => (a.slotTime || "").localeCompare(b.slotTime || ""));
 
   const todayCancelled = appointments
     .filter(
       (appointment) =>
-        (appointment.status === "cancel" || appointment.status === "missed") &&
-        appointment.slotDate === todayKey(),
+        (appointment.status === "cancel" ||
+          appointment.status === "rejected" ||
+          appointment.status === "missed") &&
+        appointment.slotDate === todayStr,
     )
     .sort((a, b) => (a.slotTime || "").localeCompare(b.slotTime || ""));
 
+  // Strictly FUTURE active appointments (slotDate > today in IST)
   const upcoming = appointments
-    .filter(
-      (appointment) =>
-        UPCOMING_STATUSES.includes(appointment.status) &&
-        appointment.slotDate !== todayKey(),
-    )
+    .filter((appointment) => {
+      if (!UPCOMING_STATUSES.includes(appointment.status)) return false;
+      const aptTime = dateValue(appointment.slotDate);
+      return aptTime > todayStartMs;
+    })
     .sort((a, b) => dateValue(a.slotDate) - dateValue(b.slotDate));
 
+  // Completed or historical concluded visits: explicitly marked completed OR historical date before today
   const completed = appointments
-    .filter((appointment) => appointment.status === "completed")
+    .filter((appointment) => {
+      if (appointment.status === "completed") return true;
+      if (
+        appointment.status === "cancel" ||
+        appointment.status === "rejected" ||
+        appointment.status === "missed"
+      )
+        return false;
+      const aptTime = dateValue(appointment.slotDate);
+      return aptTime > 0 && aptTime < todayStartMs;
+    })
     .sort((a, b) => dateValue(b.slotDate) - dateValue(a.slotDate));
 
   const cancelled = appointments
     .filter(
       (appointment) =>
-        appointment.status === "cancel" || appointment.status === "missed",
+        appointment.status === "cancel" ||
+        appointment.status === "rejected" ||
+        appointment.status === "missed",
     )
     .sort((a, b) => dateValue(b.slotDate) - dateValue(a.slotDate));
 
   const past = appointments
-    .filter((appointment) => !UPCOMING_STATUSES.includes(appointment.status))
+    .filter((appointment) => {
+      const aptTime = dateValue(appointment.slotDate);
+      return !UPCOMING_STATUSES.includes(appointment.status) || (aptTime > 0 && aptTime < todayStartMs);
+    })
     .sort((a, b) => dateValue(b.slotDate) - dateValue(a.slotDate));
 
   return {

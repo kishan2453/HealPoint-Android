@@ -5,7 +5,7 @@ export const getInternalAlerts = async (req, res) => {
     const { hospitalId, severity, category, isResolved, limit = 100 } = req.query;
     const query = {};
 
-    const targetHospital = hospitalId || req.user?.hospitalId;
+    const targetHospital = req.hospitalId || req.user?.hospitalId || hospitalId;
     if (targetHospital) {
       query.$or = [{ hospitalId: targetHospital }, { hospitalId: null }];
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Menus from "./Menus";
 import Footer from "./Footer";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -25,6 +25,7 @@ import {
   FaSignOutAlt,
   FaStar,
   FaStethoscope,
+  FaTimes,
   FaUserCircle,
   FaUserPlus,
 } from "react-icons/fa";
@@ -41,6 +42,7 @@ const Layout = ({ children }) => {
   const dispatch = useDispatch();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -71,6 +73,19 @@ const Layout = ({ children }) => {
     localStorage.removeItem("adminTheme");
   }, []);
 
+  // Close mobile drawer on route change
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  const handleToggleSidebar = () => {
+    if (typeof window !== "undefined" && window.innerWidth <= 960) {
+      setMobileMenuOpen((prev) => !prev);
+    } else {
+      setSidebarCollapsed((prev) => !prev);
+    }
+  };
+
   const [loggingOut, setLoggingOut] = useState(false);
 
   const confirmLogout = async () => {
@@ -80,7 +95,6 @@ const Layout = ({ children }) => {
     } catch {
       // Local logout still completes even if server session expired or offline
     } finally {
-      // 1. Clear all authentication and user persistence
       try {
         disconnectAdminSocket();
         localStorage.removeItem("appData");
@@ -88,7 +102,6 @@ const Layout = ({ children }) => {
         localStorage.removeItem("token");
         localStorage.removeItem("user");
         sessionStorage.clear();
-        // Clear potential cookie tokens
         document.cookie.split(";").forEach((c) => {
           document.cookie = c
             .replace(/^ +/, "")
@@ -101,13 +114,11 @@ const Layout = ({ children }) => {
         console.warn("Error clearing storage on logout:", storageErr);
       }
 
-      // 2. Clear Redux auth state
       dispatch(logout());
       setLogoutOpen(false);
       setLoggingOut(false);
       toast.success("Logged out successfully");
 
-      // 3. Clean transition to login and prevent back-button restore
       if (typeof window !== "undefined") {
         window.history.replaceState(null, "", "/");
       }
@@ -143,7 +154,7 @@ const Layout = ({ children }) => {
 
   return (
     <div
-      className={`admin-shell ${sidebarCollapsed ? "sa-shell-collapsed" : ""}`}
+      className={`admin-shell ${sidebarCollapsed ? "sa-shell-collapsed" : ""} ${mobileMenuOpen ? "sa-mobile-open" : ""}`}
       data-sa-portal="true"
     >
       <aside
@@ -152,30 +163,37 @@ const Layout = ({ children }) => {
         <Menus
           onLogoutRequest={() => setLogoutOpen(true)}
           collapsed={sidebarCollapsed}
+          onNavigate={() => setMobileMenuOpen(false)}
         />
       </aside>
 
+      {mobileMenuOpen && (
+        <button
+          type="button"
+          className="sa-mobile-backdrop"
+          aria-label="Close navigation menu"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
       <main className="admin-main">
         <header className="admin-topbar sa-topbar-modern">
-          {/* Topbar Left: Hamburger Toggle + Global Search */}
           <div className="admin-topbar-left sa-topbar-left-modern">
             <button
               type="button"
               className="sa-sidebar-toggle-btn"
-              onClick={() => setSidebarCollapsed((c) => !c)}
+              onClick={handleToggleSidebar}
               aria-label="Toggle navigation"
               title="Toggle navigation"
             >
-              <FaBars />
+              {mobileMenuOpen ? <FaTimes /> : <FaBars />}
             </button>
             <div className="sa-topbar-search-slot">
               <GlobalAdminSearch />
             </div>
           </div>
 
-          {/* Topbar Right: Google Meet Pill + Notification + Profile */}
           <div className="admin-topbar-actions sa-topbar-right-modern">
-            {/* Google Meet Quick-Access Pill */}
             <button
               type="button"
               className="sa-topbar-meet-pill"
@@ -189,7 +207,6 @@ const Layout = ({ children }) => {
               </div>
             </button>
 
-            {/* Notification Menu */}
             <div
               className={`admin-notification-menu sa-notification-modern ${notificationsOpen ? "open" : ""}`}
             >
@@ -263,7 +280,6 @@ const Layout = ({ children }) => {
               </div>
             </div>
 
-            {/* Super Admin Profile Pill */}
             <div
               className={`admin-profile-menu sa-profile-modern ${profileOpen ? "open" : ""}`}
             >
@@ -354,13 +370,11 @@ const Layout = ({ children }) => {
         <Footer />
       </main>
 
-      {/* Google Meet Modal Dialog */}
       <GoogleMeetModal
         isOpen={meetModalOpen}
         onClose={() => setMeetModalOpen(false)}
       />
 
-      {/* Sign Out Confirmation Modal */}
       {logoutOpen && (
         <div className="admin-modal-backdrop" role="dialog" aria-modal="true">
           <div className="admin-confirm-modal hp-logout-modal">

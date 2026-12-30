@@ -44,19 +44,49 @@ import {
   updateDoctorAppointmentStatus,
   rescheduleDoctorAppointment,
   submitDoctorVerification,
+  signupDoctor,
+  addDoctorByAdmin,
+  updateDoctorByAdmin,
+  deleteDoctorByAdmin,
+  updateDoctorStatusByAdmin,
+  updateDoctorVerificationStatus,
 } from "../controllers/doctorController.js";
-import { authenticate } from "../middlewares/authMiddlewares.js";
+import multer from "multer";
+import { authenticate, optionalAuth, requireSuperAdmin } from "../middlewares/authMiddlewares.js";
+
+const uploadDoctorMedia = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+}).fields([
+  { name: "image", maxCount: 1 },
+  { name: "signatureImage", maxCount: 1 },
+]);
+
+const optionalDoctorMultipart = (req, res, next) => {
+  if (req.is("multipart/form-data")) {
+    return uploadDoctorMedia(req, res, next);
+  }
+  return next();
+};
 
 const router = express.Router();
 
 // ==========================================
 // 1. PUBLIC & CATALOG
 // ==========================================
-router.get("/get-all", getAllDoctors);
-router.get("/get-all-doctors", getAllDoctors);
-router.get("/all", getAllDoctors);
+router.get("/get-all", optionalAuth, getAllDoctors);
+router.get("/get-all-doctors", optionalAuth, getAllDoctors);
+router.get("/all", optionalAuth, getAllDoctors);
 router.get("/online", getOnlineDoctors);
 router.post("/login", loginDoctor);
+router.post("/signup", signupDoctor);
+
+// Super Admin Doctor CRUD & Verification
+router.post("/add", authenticate, requireSuperAdmin, optionalDoctorMultipart, addDoctorByAdmin);
+router.patch("/update/:id", authenticate, requireSuperAdmin, optionalDoctorMultipart, updateDoctorByAdmin);
+router.delete("/delete/:id", authenticate, requireSuperAdmin, deleteDoctorByAdmin);
+router.patch("/update-status/:id", authenticate, requireSuperAdmin, updateDoctorStatusByAdmin);
+router.patch("/update-verification-status/:id", authenticate, requireSuperAdmin, updateDoctorVerificationStatus);
 
 // ==========================================
 // 2. AUTHENTICATED DOCTOR PANEL ROUTES

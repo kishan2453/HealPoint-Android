@@ -179,15 +179,17 @@ export const generateDoctorSlotsForDate = async (doctor, targetDate) => {
       { slotDate: normalizedTarget },
       { slotDate: targetDate },
     ],
-    status: { $nin: ["cancel", "cancelled"] },
+    status: { $nin: ["cancel", "cancelled", "missed", "rejected"] },
   }).select("slotTime status");
 
-  // Calculate bookings per hour window
+  // Calculate bookings per hour window and exact booked slot times
   const hourlyCount = {};
+  const bookedSlotTimes = new Set();
   existingAppts.forEach((a) => {
     if (a.slotTime) {
       const h = parseHourFromSlot(a.slotTime);
       hourlyCount[h] = (hourlyCount[h] || 0) + 1;
+      bookedSlotTimes.add(String(a.slotTime).trim().toUpperCase());
     }
   });
 
@@ -291,8 +293,11 @@ export const generateDoctorSlotsForDate = async (doctor, targetDate) => {
         return false;
       }
 
-      // 3. Slot must not be individually blocked
+      // 3. Slot must not be individually blocked or already booked
       if (blockedSlotTimes.has(slotString.toUpperCase())) {
+        return false;
+      }
+      if (bookedSlotTimes.has(slotString.toUpperCase())) {
         return false;
       }
 
@@ -323,7 +328,7 @@ export const getHourlyBookingCount = async (doctorId, slotDate, slotTime, exclud
       { slotDate: normalizedTarget },
       { slotDate: slotDate },
     ],
-    status: { $nin: ["cancel", "cancelled"] },
+    status: { $nin: ["cancel", "cancelled", "missed", "rejected"] },
   };
 
   if (excludeAppointmentId) {

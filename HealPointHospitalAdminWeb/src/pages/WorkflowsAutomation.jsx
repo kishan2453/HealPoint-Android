@@ -38,7 +38,7 @@ export default function WorkflowsAutomation() {
   const fetchWorkflows = async () => {
     try {
       setLoading(true);
-      const res = await api.get("/workflows");
+      const res = await api.get("/api/v1/workflows");
       if (res.data?.success) {
         setWorkflows(res.data.workflows || []);
       }
@@ -51,7 +51,7 @@ export default function WorkflowsAutomation() {
 
   const fetchExecutions = async () => {
     try {
-      const res = await api.get("/workflows/executions?limit=30");
+      const res = await api.get("/api/v1/workflows/executions?limit=30");
       if (res.data?.success) {
         setExecutions(res.data.executions || []);
       }
@@ -67,7 +67,7 @@ export default function WorkflowsAutomation() {
 
   const handleToggle = async (id) => {
     try {
-      const res = await api.patch(`/workflows/${id}/toggle`);
+      const res = await api.patch(`/api/v1/workflows/${id}/toggle`);
       if (res.data?.success) {
         toast.success("Workflow status updated");
         fetchWorkflows();
@@ -80,7 +80,7 @@ export default function WorkflowsAutomation() {
   const handleDelete = async (id) => {
     if (!window.confirm("Are you sure you want to delete this workflow?")) return;
     try {
-      const res = await api.delete(`/workflows/${id}`);
+      const res = await api.delete(`/api/v1/workflows/${id}`);
       if (res.data?.success) {
         toast.success("Workflow deleted");
         fetchWorkflows();
@@ -93,7 +93,7 @@ export default function WorkflowsAutomation() {
   const handleTestTrigger = async (triggerName) => {
     try {
       setTestingId(triggerName);
-      const res = await api.post("/workflows/test-trigger", {
+      const res = await api.post("/api/v1/workflows/test-trigger", {
         trigger: triggerName,
         eventData: {
           patientName: "Amitabh Patel",
@@ -143,7 +143,7 @@ export default function WorkflowsAutomation() {
         ],
       };
 
-      const res = await api.post("/workflows", payload);
+      const res = await api.post("/api/v1/workflows", payload);
       if (res.data?.success) {
         toast.success("Workflow created successfully");
         setShowCreateModal(false);

@@ -17,6 +17,11 @@ import {
   getUserDetails,
   updatePatientStatus,
   updateHospitalAdminStatus,
+  createHospitalAdmin,
+  updateHospitalAdmin,
+  resetHospitalAdminPassword,
+  updateHospitalAdminPermissions,
+  deleteHospitalAdmin,
 } from "../controllers/userController.js";
 import {
   getFamilyMembers,
@@ -35,7 +40,7 @@ import {
   getFavoriteCounts,
   checkFavoriteStatus,
 } from "../controllers/favoriteController.js";
-import { authenticate } from "../middlewares/authMiddlewares.js";
+import { authenticate, requireSuperAdmin } from "../middlewares/authMiddlewares.js";
 import multer from "multer";
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -67,15 +72,30 @@ router.post("/google/login", googleLogin);
 router.get("/get-stats", authenticate, getStats);
 router.get("/stats", authenticate, getStats);
 router.get("/analytics", authenticate, getAnalytics);
-router.get("/admin/users", authenticate, getPlatformUsers);
-router.get("/admin/admins", authenticate, getAdminList);
-router.get("/admin/audit-logs", authenticate, getAuditLogs);
-router.patch("/admin/users/:id/status", authenticate, updatePatientStatus);
+router.get("/admin/users", authenticate, requireSuperAdmin, getPlatformUsers);
+router.get("/get-all", authenticate, requireSuperAdmin, getPlatformUsers);
+router.get("/admin/admins", authenticate, requireSuperAdmin, getAdminList);
+router.get("/admin/audit-logs", authenticate, requireSuperAdmin, getAuditLogs);
+router.patch("/admin/users/:id/status", authenticate, requireSuperAdmin, updatePatientStatus);
 router.patch(
   "/admin/admins/:id/status",
   authenticate,
+  requireSuperAdmin,
   updateHospitalAdminStatus,
 );
+router.post(
+  "/admin/admins/:id/status",
+  authenticate,
+  requireSuperAdmin,
+  updateHospitalAdminStatus,
+);
+router.post("/admin/admins", authenticate, requireSuperAdmin, createHospitalAdmin);
+router.patch("/admin/admins/:id", authenticate, requireSuperAdmin, updateHospitalAdmin);
+router.patch("/admin/admins/:id/reset-password", authenticate, requireSuperAdmin, resetHospitalAdminPassword);
+router.post("/admin/admins/:id/reset-password", authenticate, requireSuperAdmin, resetHospitalAdminPassword);
+router.patch("/admin/admins/:id/permissions", authenticate, requireSuperAdmin, updateHospitalAdminPermissions);
+router.delete("/admin/admins/:id", authenticate, requireSuperAdmin, deleteHospitalAdmin);
+router.post("/admin/admins/:id/delete", authenticate, requireSuperAdmin, deleteHospitalAdmin);
 router.get("/get-user/:id", authenticate, getUserDetails);
 
 // Profile & Family

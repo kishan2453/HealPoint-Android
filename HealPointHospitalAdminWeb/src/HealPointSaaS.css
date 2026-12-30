@@ -32,24 +32,29 @@
 }
 
 .hospital-shell {
-  display: flex;
-  min-height: 100vh;
+  display: flex !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  min-height: 100vh !important;
+  overflow: hidden !important;
   background: var(--hp-bg);
 }
 
 /* ---- Sidebar: clean white rail with soft teal active pill --------------- */
 .hospital-sidebar {
-  top: 0;
-  position: sticky;
-  display: flex;
-  flex: 0 0 264px;
-  height: 100vh;
-  flex-direction: column;
-  padding: 20px 14px;
+  top: 0 !important;
+  position: relative !important;
+  display: flex !important;
+  flex: 0 0 264px !important;
+  width: 264px !important;
+  height: 100vh !important;
+  flex-direction: column !important;
+  padding: 20px 14px !important;
   color: var(--hp-text);
   background: var(--hp-card);
   border-right: 1px solid var(--hp-border);
   box-shadow: 1px 0 12px rgba(16, 24, 40, 0.04);
+  overflow: hidden !important;
   z-index: 40;
 }
 .hospital-brand {
@@ -134,9 +139,53 @@
 /* ---- Main + header ------------------------------------------------------ */
 .hospital-main {
   width: min(100%, 1700px);
-  flex: 1;
+  flex: 1 !important;
   min-width: 0;
-  padding: 28px 32px;
+  height: 100vh !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 28px 32px !important;
+  margin-left: 0 !important;
+}
+
+.hp-spin {
+  animation: hpSpin 0.85s linear infinite;
+}
+
+@keyframes hpSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hp-security-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.hp-security-banner button {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 0;
+  background: #b45309;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
 }
 .hospital-header {
   display: flex;
@@ -921,23 +970,82 @@
   .content-grid {
     grid-template-columns: 1fr;
   }
-  .hospital-sidebar {
-    position: fixed;
-    left: 0;
-    transform: translateX(-100%);
-    transition: transform 0.24s ease;
+  .hospital-shell {
+    flex-direction: column !important;
   }
+  .hospital-sidebar {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 272px !important;
+    flex-basis: 272px !important;
+    height: 100vh !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    padding: 20px 14px !important;
+    overflow: hidden !important;
+    transform: translateX(-100%) !important;
+    transition: transform 0.24s ease;
+    z-index: 60 !important;
+    box-shadow: 0 20px 44px rgba(15, 23, 42, 0.22);
+  }
+  .hospital-brand {
+    display: flex !important;
+    justify-content: flex-start !important;
+    padding: 4px 8px 22px !important;
+  }
+  .hospital-brand > div,
+  .hospital-sidebar nav span,
+  .logout span {
+    display: inline-block !important;
+  }
+  .hospital-sidebar nav {
+    display: grid !important;
+    overflow-y: auto !important;
+  }
+  .hospital-sidebar nav button,
+  .logout {
+    width: 100% !important;
+    justify-content: flex-start !important;
+    padding: 10px 12px !important;
+  }
+  .hospital-shell.menu-open .hospital-sidebar,
   .hospital-sidebar.open {
-    transform: translateX(0);
+    transform: translateX(0) !important;
   }
   .hospital-sidebar-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 35;
-    background: rgba(15, 23, 42, 0.4);
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 50 !important;
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(2px);
+    border: 0;
   }
   .hospital-main {
-    padding: 22px 16px;
+    margin-left: 0 !important;
+    padding: 18px 16px !important;
+    height: 100vh !important;
+    overflow-y: auto !important;
+  }
+  .mobile-only-header {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--hp-border);
+  }
+  .menu-toggle {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    border: 1px solid var(--hp-border);
+    background: var(--hp-card);
+    color: var(--hp-text);
   }
 }
 @media (max-width: 640px) {

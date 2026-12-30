@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./PremiumWorkspace.css";
 import { Navigate, Route, Routes, useNavigate, useLocation } from "react-router-dom";
 import { ToastContainer, toast } from "react-toastify";
@@ -13,6 +13,7 @@ import {
   FaCoins,
   FaCreditCard,
   FaEye,
+  FaEyeSlash,
   FaHospital,
   FaImages,
   FaLock,
@@ -88,6 +89,41 @@ import {
 
 const session = () =>
   JSON.parse(localStorage.getItem("hospitalAdminApp") || "null");
+const VIEW_PERMISSIONS = {
+  dashboard: ["dashboard"],
+  reports: ["reports", "dashboard"],
+  analytics: ["reports", "dashboard"],
+  profile: ["hospitals", "settings", "dashboard"],
+  compliance: ["audit_logs", "system_health"],
+  doctors: ["doctors"],
+  verification: ["doctors"],
+  availability: ["doctors", "appointments"],
+  scheduling: ["doctors", "appointments"],
+  schedules: ["doctors", "appointments"],
+  patients: ["patients"],
+  emergency: ["appointments", "dashboard"],
+  "check-in": ["appointments"],
+  appointments: ["appointments"],
+  "online-consultations": ["appointments"],
+  departments: ["hospitals", "settings", "doctors", "appointments"],
+  resources: ["hospitals", "settings", "dashboard"],
+  roster: ["hospitals", "settings", "doctors"],
+  notifications: ["notifications", "dashboard"],
+  reviews: ["reviews"],
+  gallery: ["gallery"],
+  earnings: ["reports", "subscriptions", "dashboard"],
+  subscription: ["subscriptions", "settings"],
+  settings: ["settings"],
+  support: ["support", "settings"],
+  security: null,
+};
+const hasViewAccess = (admin, viewKey) => {
+  const reqPerms = VIEW_PERMISSIONS[viewKey];
+  if (!reqPerms || reqPerms.length === 0) return true;
+  const assigned = admin?.permissions;
+  if (!Array.isArray(assigned)) return true;
+  return reqPerms.some((p) => assigned.includes(p));
+};
 const pageSize = 8;
 const menuGroups = [
   {
@@ -148,17 +184,25 @@ const menuGroups = [
 ];
 
 const dateValue = (value) => {
-  const parts = String(value || "").match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  const clean = String(value || "").trim().split("T")[0];
+  const iso = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+  const parts = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
   return parts
     ? new Date(Number(parts[3]), Number(parts[2]) - 1, Number(parts[1]))
     : null;
+};
+const getISTTodayMidDate = () => {
+  const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
 };
 const inRange = (value, range) => {
   if (range === "all") return true;
   const date = dateValue(value);
   if (!date) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  date.setHours(0, 0, 0, 0);
+  const today = getISTTodayMidDate();
   const end = new Date(today);
   if (range === "today") return date.getTime() === today.getTime();
   if (range === "tomorrow") {
@@ -174,7 +218,11 @@ const statusClass = (value) =>
   `status-badge ${String(value || "pending").toLowerCase()}`;
 const toInputDate = (value) => {
   const date = dateValue(value);
-  return date ? date.toISOString().slice(0, 10) : "";
+  if (!date) return "";
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 };
 const toSlotDate = (value) => {
   const [year, month, day] = String(value || "").split("-");
@@ -393,12 +441,104 @@ function Portal() {
     navigate("/login", { replace: true });
   };
 
-  const load = async () => {
+  const [refreshing, setRefreshing] = useState(false);
+  const [mustChangePwd, setMustChangePwd] = useState(() =>
+    Boolean(session()?.mustChangePassword || session()?.admin?.mustChangePassword),
+  );
+  const [firstLoginPwdForm, setFirstLoginPwdForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [firstLoginShowPwd, setFirstLoginShowPwd] = useState({
+    current: false,
+    next: false,
+    confirm: false,
+  });
+  const [firstLoginPwdBusy, setFirstLoginPwdBusy] = useState(false);
+  const [firstLoginPwdError, setFirstLoginPwdError] = useState("");
+  const firstLoginSubmitRef = useRef(false);
+
+  const handleFirstLoginPasswordChange = async (event) => {
+    event.preventDefault();
+    if (firstLoginSubmitRef.current || firstLoginPwdBusy) return;
+    setFirstLoginPwdError("");
+    const currentPassword = String(firstLoginPwdForm.currentPassword || "");
+    const newPassword = String(firstLoginPwdForm.newPassword || "");
+    const confirmPassword = String(firstLoginPwdForm.confirmPassword || "");
+
+    if (!currentPassword.trim() || !newPassword || !confirmPassword) {
+      const msg = "All password fields are required.";
+      setFirstLoginPwdError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (currentPassword === newPassword) {
+      const msg = "New password must be different from your current initial password.";
+      setFirstLoginPwdError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      const msg = "New password and confirmation do not match.";
+      setFirstLoginPwdError(msg);
+      toast.error(msg);
+      return;
+    }
+    const strongRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,}$/;
+    if (!strongRegex.test(newPassword)) {
+      const msg =
+        "New password must be at least 8 characters and include uppercase, lowercase, number, and symbol.";
+      setFirstLoginPwdError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    firstLoginSubmitRef.current = true;
+    setFirstLoginPwdBusy(true);
+    try {
+      const res = await api.patch("/api/v1/hospital-admin/change-password", {
+        currentPassword,
+        newPassword,
+      });
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || "Failed to update password");
+      }
+      try {
+        const raw = localStorage.getItem("hospitalAdminApp");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          parsed.mustChangePassword = false;
+          if (parsed.admin) parsed.admin.mustChangePassword = false;
+          localStorage.setItem("hospitalAdminApp", JSON.stringify(parsed));
+        }
+      } catch {}
+      setMustChangePwd(false);
+      setFirstLoginPwdForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      setFirstLoginPwdError("");
+      setView("dashboard");
+      toast.success("Password updated! Welcome to your Hospital Admin Dashboard.");
+      await load();
+    } catch (err) {
+      const msg =
+        err.response?.data?.message || err.message || "Unable to update password";
+      setFirstLoginPwdError(msg);
+      toast.error(msg);
+    } finally {
+      firstLoginSubmitRef.current = false;
+      setFirstLoginPwdBusy(false);
+    }
+  };
+
+  const load = async (isManual = false) => {
+    if (isManual && (refreshing || loading)) return;
+    if (isManual) setRefreshing(true);
     setLoading(true);
     setWorkspaceError(null);
     try {
       const response = await api.get("/api/v1/hospital-admin/dashboard");
       setData(response.data);
+      if (isManual) toast.success("Hospital workspace refreshed");
     } catch (error) {
       const msg =
         error.response?.data?.message ||
@@ -407,6 +547,7 @@ function Portal() {
       toast.error(msg);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
   useEffect(() => {
@@ -437,8 +578,24 @@ function Portal() {
       onAuditSync: () => triggerDebouncedRefresh(),
     });
 
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        triggerDebouncedRefresh();
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    }, 20000);
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      clearInterval(pollInterval);
       unsubscribe();
     };
   }, []);
@@ -465,9 +622,9 @@ function Portal() {
   const changeAppointment = async (appointment, status) => {
     setBusyId(appointment._id);
     try {
-      await api.patch(`/api/v1/appointment/update-status/${appointment._id}`, {
-        appoinmtentStatus: status,
-        reason: `Updated by ${app?.admin?.name || "Hospital Admin"}`,
+      await api.patch(`/api/v1/hospital-admin/appointments/${appointment._id}/status`, {
+        status,
+        note: `Updated by ${app?.admin?.name || "Hospital Admin"}`,
       });
       toast.success(`Appointment ${statusLabel(status)}`);
       await load();
@@ -482,7 +639,7 @@ function Portal() {
     const form = new FormData(event.currentTarget);
     setBusyId(reschedule._id);
     try {
-      await api.patch(`/api/v1/appointment/reschedule/${reschedule._id}`, {
+      await api.post(`/api/v1/hospital-admin/appointments/${reschedule._id}/reschedule`, {
         slotDate: toSlotDate(form.get("date")),
         slotTime: form.get("time"),
         reason: form.get("reason") || "Rescheduled by Hospital Admin",
@@ -501,9 +658,9 @@ function Portal() {
   const updateDoctor = async (doctor, payload, message) => {
     setBusyId(doctor._id);
     try {
-      await api.patch(
-        `/api/v1/doctor/${payload.status ? "update-verification-status" : "update-status"}/${doctor._id}`,
-        payload,
+      await api.put(
+        `/api/v1/hospital-admin/doctors/${doctor._id}/status`,
+        payload.status ? { verificationStatus: payload.status, ...payload } : payload,
       );
       toast.success(message);
       await load();
@@ -517,8 +674,8 @@ function Portal() {
   const toggleAvailability = async (doctor, available) => {
     setBusyId(doctor._id);
     try {
-      await api.patch(`/api/v1/doctor/update-status/${doctor._id}`, {
-        availableStatus: available,
+      await api.put(`/api/v1/hospital-admin/doctors/${doctor._id}/availability`, {
+        available,
       });
       toast.success(
         available
@@ -554,6 +711,14 @@ function Portal() {
     );
   }
   const hospital = data?.hospital || app?.hospital || {};
+  const activeAdmin = data?.admin || app?.admin || {};
+  const visibleMenuGroups = menuGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(([key]) => hasViewAccess(activeAdmin, key)),
+    }))
+    .filter((group) => group.items.length > 0);
+  const viewAllowed = hasViewAccess(activeAdmin, view);
   const pageTitle =
     menuGroups
       .flatMap((group) => group.items)
@@ -586,7 +751,7 @@ function Portal() {
           </div>
         </div>
         <nav aria-label="Hospital admin navigation">
-          {menuGroups.map((group) => (
+          {visibleMenuGroups.map((group) => (
             <div className="hp-nav-group" key={group.label}>
               <span className="hp-nav-group-label">{group.label}</span>
               {group.items.map(([key, label, Icon]) => (
@@ -624,6 +789,180 @@ function Portal() {
         />
       )}
       <main className="hospital-main">
+        {mustChangePwd && (
+          <>
+            <div className="hp-security-banner" role="alert">
+              <span>
+                First-login security action required: Please replace your common initial password with a personal password.
+              </span>
+              <button type="button" onClick={() => setView("security")}>
+                Change Password
+              </button>
+            </div>
+            <div
+              className="modal-backdrop"
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(15, 23, 42, 0.65)",
+                backdropFilter: "blur(4px)",
+                display: "grid",
+                placeItems: "center",
+                padding: "16px",
+                zIndex: 5000,
+                overflowY: "auto",
+              }}
+            >
+              <form
+                noValidate
+                onSubmit={handleFirstLoginPasswordChange}
+                style={{
+                  width: "min(480px, 100%)",
+                  background: "#ffffff",
+                  borderRadius: "16px",
+                  padding: "24px",
+                  border: "1px solid #cbd5e1",
+                  boxShadow: "0 24px 60px rgba(15, 23, 42, 0.28)",
+                }}
+              >
+                <h2 style={{ margin: "0 0 6px", fontSize: "1.18rem", color: "#0f172a" }}>
+                  First-Login Password Update Required
+                </h2>
+                <p style={{ margin: "0 0 14px", fontSize: "0.86rem", color: "#475569", lineHeight: 1.45 }}>
+                  You signed in to <strong>{hospital?.name || "your hospital"}</strong> using an initial password. Set a new personal password to continue.
+                </p>
+                {firstLoginPwdError && (
+                  <div
+                    role="alert"
+                    style={{
+                      marginBottom: "12px",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#b91c1c",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {firstLoginPwdError}
+                  </div>
+                )}
+                <label style={{ display: "grid", gap: "6px", marginBottom: "12px", fontSize: "0.82rem", fontWeight: 700, color: "#334155" }}>
+                  Current Initial Password
+                  <div style={{ position: "relative" }}>
+                    <input
+                      required
+                      type={firstLoginShowPwd.current ? "text" : "password"}
+                      value={firstLoginPwdForm.currentPassword}
+                      onChange={(e) => {
+                        setFirstLoginPwdError("");
+                        setFirstLoginPwdForm((prev) => ({ ...prev, currentPassword: e.target.value }));
+                      }}
+                      style={{ width: "100%", boxSizing: "border-box", padding: "10px 38px 10px 12px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    />
+                    <button
+                      type="button"
+                      aria-label={firstLoginShowPwd.current ? "Hide current password" : "Show current password"}
+                      onClick={() => setFirstLoginShowPwd((p) => ({ ...p, current: !p.current }))}
+                      style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", border: 0, background: "transparent", color: "#64748b", cursor: "pointer", padding: "4px" }}
+                    >
+                      {firstLoginShowPwd.current ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
+                </label>
+                <label style={{ display: "grid", gap: "6px", marginBottom: "12px", fontSize: "0.82rem", fontWeight: 700, color: "#334155" }}>
+                  New Personal Password (min 8 chars, mixed case, number &amp; symbol)
+                  <div style={{ position: "relative" }}>
+                    <input
+                      required
+                      type={firstLoginShowPwd.next ? "text" : "password"}
+                      value={firstLoginPwdForm.newPassword}
+                      onChange={(e) => {
+                        setFirstLoginPwdError("");
+                        setFirstLoginPwdForm((prev) => ({ ...prev, newPassword: e.target.value }));
+                      }}
+                      style={{ width: "100%", boxSizing: "border-box", padding: "10px 38px 10px 12px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    />
+                    <button
+                      type="button"
+                      aria-label={firstLoginShowPwd.next ? "Hide new password" : "Show new password"}
+                      onClick={() => setFirstLoginShowPwd((p) => ({ ...p, next: !p.next }))}
+                      style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", border: 0, background: "transparent", color: "#64748b", cursor: "pointer", padding: "4px" }}
+                    >
+                      {firstLoginShowPwd.next ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
+                </label>
+                <label style={{ display: "grid", gap: "6px", marginBottom: "12px", fontSize: "0.82rem", fontWeight: 700, color: "#334155" }}>
+                  Confirm New Password
+                  <div style={{ position: "relative" }}>
+                    <input
+                      required
+                      type={firstLoginShowPwd.confirm ? "text" : "password"}
+                      value={firstLoginPwdForm.confirmPassword}
+                      onChange={(e) => {
+                        setFirstLoginPwdError("");
+                        setFirstLoginPwdForm((prev) => ({ ...prev, confirmPassword: e.target.value }));
+                      }}
+                      style={{ width: "100%", boxSizing: "border-box", padding: "10px 38px 10px 12px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    />
+                    <button
+                      type="button"
+                      aria-label={firstLoginShowPwd.confirm ? "Hide confirmation password" : "Show confirmation password"}
+                      onClick={() => setFirstLoginShowPwd((p) => ({ ...p, confirm: !p.confirm }))}
+                      style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", border: 0, background: "transparent", color: "#64748b", cursor: "pointer", padding: "4px" }}
+                    >
+                      {firstLoginShowPwd.confirm ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
+                </label>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "16px", fontSize: "0.74rem" }}>
+                  {[
+                    [firstLoginPwdForm.newPassword.length >= 8, "8+ chars"],
+                    [/[A-Z]/.test(firstLoginPwdForm.newPassword), "Uppercase"],
+                    [/[a-z]/.test(firstLoginPwdForm.newPassword), "Lowercase"],
+                    [/[0-9]/.test(firstLoginPwdForm.newPassword), "Number"],
+                    [/[^A-Za-z0-9]/.test(firstLoginPwdForm.newPassword), "Symbol"],
+                    [Boolean(firstLoginPwdForm.newPassword) && firstLoginPwdForm.newPassword === firstLoginPwdForm.confirmPassword, "Matches confirm"],
+                  ].map(([ok, lbl]) => (
+                    <span
+                      key={lbl}
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: "999px",
+                        fontWeight: 600,
+                        background: ok ? "#dcfce7" : "#f1f5f9",
+                        color: ok ? "#15803d" : "#64748b",
+                        border: ok ? "1px solid #86efac" : "1px solid #e2e8f0",
+                      }}
+                    >
+                      {ok ? "✓ " : "• "}
+                      {lbl}
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="action-btn secondary"
+                    onClick={confirmLogout}
+                    disabled={firstLoginPwdBusy}
+                  >
+                    Logout
+                  </button>
+                  <button
+                    type="submit"
+                    className="action-btn primary"
+                    disabled={firstLoginPwdBusy}
+                  >
+                    {firstLoginPwdBusy ? "Updating..." : "Update Password & Continue"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </>
+        )}
         {![
           "appointments",
           "departments",
@@ -666,8 +1005,14 @@ function Portal() {
               >
                 {mobileOpen ? <FaTimes /> : <FaBars />}
               </button>
-              <button className="refresh-button" type="button" onClick={load}>
-                Refresh data
+              <button
+                className="refresh-button"
+                type="button"
+                onClick={() => load(true)}
+                disabled={loading || refreshing}
+              >
+                <FaSyncAlt className={refreshing ? "hp-spin" : ""} />{" "}
+                {refreshing ? "Refreshing..." : "Refresh data"}
               </button>
             </div>
           </header>
@@ -684,6 +1029,27 @@ function Portal() {
             </button>
           </div>
         )}
+        {workspaceError && data && (
+          <div style={{ marginBottom: "16px", padding: "12px 16px", borderRadius: "10px", background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }} role="alert">
+            <span><strong>Sync warning:</strong> {workspaceError}</span>
+            <button type="button" className="action-btn secondary" onClick={() => load(true)}>
+              Retry Refresh
+            </button>
+          </div>
+        )}
+        {!viewAllowed ? (
+          <div style={{ padding: "36px", background: "#fff", borderRadius: "14px", border: "1px solid #fecaca", textAlign: "center", maxWidth: "560px", margin: "24px auto" }}>
+            <FaShieldAlt style={{ fontSize: "2rem", color: "#dc2626", marginBottom: "10px" }} />
+            <h2 style={{ margin: "0 0 8px", color: "#0f172a", fontSize: "1.2rem" }}>Module Access Restricted</h2>
+            <p style={{ margin: "0 0 16px", color: "#64748b", fontSize: "0.9rem" }}>
+              Your account does not have permission to access this module ({pageTitle}). Contact your Super Administrator to enable the required module permission.
+            </p>
+            <button type="button" className="action-btn primary" onClick={() => setView("dashboard")}>
+              Return to Dashboard
+            </button>
+          </div>
+        ) : (
+        <>
         {view === "dashboard" && (
           <Dashboard data={data} setView={setView} setSelected={setSelected} />
         )}
@@ -720,7 +1086,7 @@ function Portal() {
         {view === "departments" && (
           <Departments hospital={hospital} reloadHospital={load} />
         )}
-        {view === "reviews" && <ReviewsView reviews={data?.reviews || []} />}
+        {view === "reviews" && <ReviewsView reviews={data?.reviews || []} reload={() => load(true)} refreshing={refreshing} />}
         {view === "gallery" && (
           <GalleryView hospital={hospital} reload={load} />
         )}
@@ -738,6 +1104,7 @@ function Portal() {
             hospital={hospital}
             setView={setView}
             initialTab="facility"
+            onPasswordChanged={() => setMustChangePwd(false)}
           />
         )}
         {view === "security" && (
@@ -746,6 +1113,7 @@ function Portal() {
             hospital={hospital}
             setView={setView}
             initialTab="security"
+            onPasswordChanged={() => setMustChangePwd(false)}
           />
         )}
         {view === "support" && (
@@ -754,11 +1122,14 @@ function Portal() {
             hospital={hospital}
             setView={setView}
             initialTab="support"
+            onPasswordChanged={() => setMustChangePwd(false)}
           />
         )}
         {view === "check-in" && <CheckInScannerView session={session()} />}
         {view === "resources" && <ResourcesCapacity />}
         {view === "roster" && <StaffRoster />}
+        </>
+        )}
         {![
           "dashboard",
           "reports",
@@ -994,7 +1365,7 @@ function Dashboard({ data, setView, setSelected }) {
       id: "pending",
       title: "Pending Action",
       value: totals.pending ?? 0,
-      sub: "Awaiting confirmation",
+      sub: `${totals.confirmed ?? appointments.filter((a) => ["confirmed", "rescheduled"].includes(String(a.status || "").toLowerCase())).length} confirmed overall`,
       target: "appointments",
       icon: FaClock,
       tone: "orange",
@@ -1058,7 +1429,9 @@ function Dashboard({ data, setView, setSelected }) {
   const [apptFilter, setApptFilter] = useState("today");
   const [apptSearch, setApptSearch] = useState("");
 
-  const todayKey = `${String(now.getDate()).padStart(2, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${now.getFullYear()}`;
+  const istNowParts = new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" }).split("/").map(Number);
+  const istNowDate = new Date(istNowParts[2], istNowParts[1] - 1, istNowParts[0]);
+  const todayKey = `${String(istNowParts[0]).padStart(2, "0")}-${String(istNowParts[1]).padStart(2, "0")}-${istNowParts[2]}`;
 
   const categorizedAppointments = useMemo(() => {
     const today = appointments.filter((a) => {
@@ -1066,16 +1439,16 @@ function Dashboard({ data, setView, setSelected }) {
       const d = dateValue(a.slotDate);
       if (!d) return false;
       return (
-        d.getFullYear() === now.getFullYear() &&
-        d.getMonth() === now.getMonth() &&
-        d.getDate() === now.getDate()
+        d.getFullYear() === istNowDate.getFullYear() &&
+        d.getMonth() === istNowDate.getMonth() &&
+        d.getDate() === istNowDate.getDate()
       );
     });
     const upcoming = appointments.filter((a) => {
-      if (a.status !== "pending" && a.status !== "confirmed") return false;
+      if (!["pending", "confirmed", "rescheduled"].includes(String(a.status || "").toLowerCase())) return false;
       const d = dateValue(a.slotDate);
       if (!d) return false;
-      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      const endOfToday = new Date(istNowDate.getFullYear(), istNowDate.getMonth(), istNowDate.getDate(), 23, 59, 59, 999);
       return d > endOfToday;
     });
     const pending = appointments.filter((a) => a.status === "pending");
@@ -1093,15 +1466,15 @@ function Dashboard({ data, setView, setSelected }) {
       cancelled,
       all: appointments,
     };
-  }, [appointments, todayKey, now]);
+  }, [appointments, todayKey]);
 
   const activeApptList = useMemo(() => {
     const base = categorizedAppointments[apptFilter] || appointments;
     if (!apptSearch.trim()) return base;
     const q = apptSearch.toLowerCase();
     return base.filter((a) => {
-      const pat = a.userId?.name || "";
-      const phone = a.userId?.phone || "";
+      const pat = a.patientName || a.userId?.name || "";
+      const phone = a.patientPhone || a.userId?.phone || "";
       const doc = a.doctorId?.name || "";
       const dept = a.doctorId?.department || a.doctorId?.speciality || "";
       const date = a.slotDate || "";
@@ -1364,13 +1737,13 @@ function Dashboard({ data, setView, setSelected }) {
                     <td>
                       <div className="hp-cell-patient">
                         <span className="hp-patient-avatar">
-                          {(item.userId?.name || "P").charAt(0).toUpperCase()}
+                          {(item.patientName || item.userId?.name || "P").charAt(0).toUpperCase()}
                         </span>
                         <div>
                           <strong>
-                            {item.userId?.name || "Registered Patient"}
+                            {item.patientName || item.userId?.name || "Registered Patient"}
                           </strong>
-                          <small>{item.userId?.phone || "No phone"}</small>
+                          <small>{item.patientPhone || item.userId?.phone || "No phone"}</small>
                         </div>
                       </div>
                     </td>
@@ -1411,15 +1784,26 @@ function Dashboard({ data, setView, setSelected }) {
                       </span>
                     </td>
                     <td>
-                      <span
-                        className={`hp-pay-badge ${item.paymentStatus === "paid" ? "paid" : "pending"}`}
-                      >
-                        {item.paymentStatus === "paid"
-                          ? `Paid · ₹${item.amount || 0}`
-                          : item.paymentMethod === "cash"
-                            ? `Cash · ₹${item.amount || 0}`
-                            : `Pending · ₹${item.amount || 0}`}
-                      </span>
+                      {(() => {
+                        const payNorm = String(item.paymentStatus || "").toLowerCase();
+                        const isPaid =
+                          item.payment === true ||
+                          ["paid", "success", "succeeded", "captured"].includes(payNorm);
+                        const isRefunded = payNorm === "refunded";
+                        return (
+                          <span
+                            className={`hp-pay-badge ${isPaid && !isRefunded ? "paid" : "pending"}`}
+                          >
+                            {isRefunded
+                              ? `Refunded · ₹${item.amount || 0}`
+                              : isPaid
+                                ? `Paid · ₹${item.amount || 0}`
+                                : item.paymentMethod === "cash"
+                                  ? `Cash · ₹${item.amount || 0}`
+                                  : `Pending · ₹${item.amount || 0}`}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td>
                       <span className={statusClass(item.status)}>
@@ -2070,6 +2454,17 @@ function PatientsView({ patients }) {
           </p>
         </div>
         <div className="header-right">
+          {typeof reload === "function" && (
+            <button
+              type="button"
+              className="action-btn secondary"
+              onClick={reload}
+              disabled={refreshing}
+            >
+              <FaSyncAlt className={refreshing ? "hp-spin" : ""} />{" "}
+              <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
+            </button>
+          )}
           <button
             type="button"
             className="action-btn secondary"
@@ -2634,7 +3029,7 @@ function DepartmentsView({ hospital, reload }) {
     </form>
   );
 }
-function ReviewsView({ reviews }) {
+function ReviewsView({ reviews, reload, refreshing }) {
   const avgRating = reviews.length
     ? (
         reviews.reduce((s, r) => s + (r.rating || 0), 0) / reviews.length
@@ -3878,7 +4273,7 @@ function GalleryView({ hospital, reload }) {
     </Panel>
   );
 }
-function SettingsView({ admin, hospital, setView, initialTab = "facility" }) {
+function SettingsView({ admin, hospital, setView, initialTab = "facility", onPasswordChanged }) {
   const [activeTab, setActiveTab] = useState(initialTab);
 
   // Password & Security State
@@ -3970,17 +4365,35 @@ function SettingsView({ admin, hospital, setView, initialTab = "facility" }) {
       if (!userId) {
         throw new Error("Admin user identifier missing from session.");
       }
-      const res = await fetch(
-        `http://localhost:8080/api/v1/user/update-password/${userId}`,
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${sess?.token}`,
-          },
-          body: JSON.stringify({ oldPassword: currentPassword, newPassword }),
-        },
-      );
+      const res = await api
+        .patch("/api/v1/hospital-admin/change-password", {
+          currentPassword,
+          oldPassword: currentPassword,
+          newPassword,
+        })
+        .then((r) => {
+          if (r.data?.success) {
+            try {
+              const raw = localStorage.getItem("hospitalAdminApp");
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                parsed.mustChangePassword = false;
+                if (parsed.admin) parsed.admin.mustChangePassword = false;
+                localStorage.setItem("hospitalAdminApp", JSON.stringify(parsed));
+              }
+            } catch {}
+            onPasswordChanged?.();
+          }
+          return { ok: true, json: async () => r.data };
+        })
+        .catch((err) => ({
+          ok: false,
+          json: async () =>
+            err.response?.data || {
+              success: false,
+              message: err.message || "Unable to update password",
+            },
+        }));
       const resData = await res.json();
       if (!res.ok || !resData.success) {
         throw new Error(resData.message || "Failed to update password.");
@@ -4129,11 +4542,14 @@ function SettingsView({ admin, hospital, setView, initialTab = "facility" }) {
             <div className="settings-info-card">
               <span className="info-label">Assigned Facility</span>
               <span className="info-value">
-                {hospital?.name || "Anand Hospital"}
+                {hospital?.name || "Assigned Hospital"}
               </span>
               <span className="info-sub">
-                {hospital?.address?.city || "City"},{" "}
-                {hospital?.address?.state || "State"}
+                {hospital?.location?.city || hospital?.address?.city || "City"},{" "}
+                {hospital?.location?.state || hospital?.address?.state || "State"}
+                {(hospital?.phone || hospital?.contact?.reception)
+                  ? ` · ${hospital.phone || hospital.contact?.reception}`
+                  : ""}
               </span>
             </div>
 
@@ -4691,8 +5107,9 @@ function SubscriptionView() {
           <FaCreditCard />
           <strong>Unable to load subscription</strong>
           <span>{error}</span>
-          <button type="button" className="refresh-button" onClick={load}>
-            Try again
+          <button type="button" className="refresh-button" onClick={load} disabled={loading}>
+            <FaSyncAlt className={loading ? "hp-spin" : ""} />{" "}
+            {loading ? "Retrying..." : "Try again"}
           </button>
         </div>
       </Panel>

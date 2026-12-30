@@ -15,7 +15,10 @@ export default function GlobalResourceCapacity() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = async () => {
+  const [refreshing, setRefreshing] = useState(false);
+  const fetchData = async (isManual = false) => {
+    if (loading || refreshing) return;
+    if (isManual) setRefreshing(true);
     try {
       setLoading(true);
       const res = await API.get("/resources/global-overview");
@@ -26,6 +29,7 @@ export default function GlobalResourceCapacity() {
       toast.error(err.response?.data?.message || "Failed to load global resource data");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -47,7 +51,8 @@ export default function GlobalResourceCapacity() {
             </p>
           </div>
           <button
-            onClick={fetchData}
+            onClick={() => fetchData(true)}
+            disabled={loading || refreshing}
             style={{
               display: "flex",
               alignItems: "center",
@@ -61,7 +66,7 @@ export default function GlobalResourceCapacity() {
               color: "#475569",
             }}
           >
-            <FaSyncAlt /> Refresh Data
+            <FaSyncAlt className={refreshing ? "sa-spin" : ""} /> {refreshing ? "Refreshing..." : "Refresh Data"}
           </button>
         </div>
 

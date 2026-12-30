@@ -36,6 +36,7 @@ const STATUS_BADGE: Record<
   confirmed: { label: "Confirmed", variant: "success" },
   completed: { label: "Completed", variant: "primary" },
   cancel: { label: "Cancelled", variant: "error" },
+  rejected: { label: "Rejected", variant: "error" },
   rescheduled: { label: "Rescheduled", variant: "neutral" },
   missed: { label: "Missed", variant: "error" },
 };
@@ -70,6 +71,10 @@ function extractDoctorId(appointment: Appointment): string | null {
 }
 
 function hospitalName(appointment: Appointment): string | null {
+  const hosp = appointment.hospitalId;
+  if (hosp && typeof hosp === "object" && "name" in hosp && hosp.name) {
+    return hosp.name;
+  }
   if (appointment.hospitalName) return appointment.hospitalName;
   const doctor = appointment.doctorId;
   if (doctor && typeof doctor === "object" && "hospitalName" in doctor) {
@@ -171,7 +176,8 @@ function AppointmentCardRaw({
   };
 
   const isCompleted = status === "completed";
-  const isCancelled = status === "cancel" || status === "missed";
+  const isCancelled =
+    status === "cancel" || status === "rejected" || status === "missed";
   const hasPrescription = Boolean(
     appointment.prescription ||
     (appointment.medicines && appointment.medicines.length > 0),
@@ -211,7 +217,7 @@ function AppointmentCardRaw({
             </Text>
           ) : null}
           {hospital ? (
-            <Text style={styles.hospital} numberOfLines={1}>
+            <Text style={styles.hospital} numberOfLines={2}>
               {hospital}
             </Text>
           ) : null}

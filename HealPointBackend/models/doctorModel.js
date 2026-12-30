@@ -36,7 +36,7 @@ const doctorSchema = new mongoose.Schema(
     instantConsultationEnabled: { type: Boolean, default: true },
     verificationStatus: {
       type: String,
-      enum: ["Pending", "Verified", "Rejected", "Suspended"],
+      enum: ["Pending", "Verified", "Rejected", "Correction Requested", "Suspended", "Blocked"],
       default: "Verified",
     },
     slotDurationMinutes: { type: Number, default: 30 },

@@ -47,10 +47,11 @@ const ProtectedRoute = ({ children, requiredPermission }) => {
   } catch {
     appData = null;
   }
+  const roleNorm = String(appData?.user?.role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   const isSuperAdmin =
     Boolean(appData?.token) &&
     Boolean(appData?.user?.isAdmin) &&
-    appData.user.role === "Super Admin" &&
+    roleNorm === "super_admin" &&
     appData.user.isActive !== false;
 
   if (!isSuperAdmin) {
@@ -81,10 +82,11 @@ function App() {
       } catch {
         appData = null;
       }
+      const roleNorm = String(appData?.user?.role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
       const isSuper =
         Boolean(appData?.token) &&
         Boolean(appData?.user?.isAdmin) &&
-        appData.user.role === "Super Admin";
+        roleNorm === "super_admin";
 
       if (!isSuper && window.location.pathname !== "/") {
         window.location.replace("/");

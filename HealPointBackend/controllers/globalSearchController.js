@@ -17,7 +17,7 @@ export const globalSearch = async (req, res) => {
     const q = query.trim();
     const regex = new RegExp(q, "i");
     const numLimit = Math.min(Number(limit) || 10, 20);
-    const hospitalId = req.query.hospitalId || req.user?.hospitalId;
+    const hospitalId = req.hospitalId || req.user?.hospitalId || req.query.hospitalId;
 
     const results = {};
     let totalFound = 0;
@@ -57,7 +57,7 @@ export const globalSearch = async (req, res) => {
     // 3. Operational Tasks
     if (category === "all" || category === "tasks") {
       const taskFilter = { $or: [{ title: regex }, { department: regex }, { "assignedTo.name": regex }] };
-      if (hospitalId) taskFilter.$or = [{ hospitalId }, { hospitalId: null }];
+      if (hospitalId) taskFilter.hospitalId = hospitalId;
       const tasks = await taskModel.find(taskFilter).select("title department status priority dueDate assignedTo").limit(numLimit).lean();
       results.tasks = tasks.map((t) => ({
         id: t._id,
@@ -73,7 +73,7 @@ export const globalSearch = async (req, res) => {
     // 4. Support Tickets
     if (category === "all" || category === "support") {
       const ticketFilter = { $or: [{ ticketNumber: regex }, { subject: regex }, { category: regex }, { patientName: regex }] };
-      if (hospitalId) ticketFilter.$or = [{ hospitalId }, { hospitalId: null }];
+      if (hospitalId) ticketFilter.hospitalId = hospitalId;
       const tickets = await supportTicketModel.find(ticketFilter).select("ticketNumber subject status priority patientName").limit(numLimit).lean();
       results.support = tickets.map((t) => ({
         id: t._id,

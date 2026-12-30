@@ -243,3 +243,4 @@ pContent = pContent.replace(
 if (pCrlf) pContent = pContent.replace(/\n/g, '\r\n');
 fs.writeFileSync(payPath, pContent, 'utf8');
 console.log('app/payment/[appointmentId].tsx saved successfully');
+
